@@ -30,7 +30,7 @@ Plano free atual do UptimeRobot: 50 monitores, checks a cada 5 min, tipos HTTP/k
 |---|---|---|
 | HTTP(s) monitor (método, headers, auth, post data, status esperado) | ✅ | `fetch` (subrequest grátis). Auth básica: via header `Authorization` em `headers_json` |
 | Keyword monitor | ✅ | Lê corpo com teto de 512 KB (stream) |
-| Port monitor | ✅ TCP | `cloudflare:sockets` `connect()`; bloqueado para IPs Cloudflare; aplicar timeout com race |
+| Port monitor | ✅ TCP (com caveats) | `cloudflare:sockets` `connect()` + timeout com race. **Verificado em produção**: IPs Cloudflare são bloqueados pelo proxy de sockets; hosts HTTP atrás do proxy CF (ex. `example.com:443`) falham com "consider using fetch instead"; alvos não-CF comuns funcionam (`dns.google:853` ok, 16 ms) |
 | Ping (ICMP) | ❌ impossível | Workers não têm raw socket/ICMP. TCP connect cobre alcançabilidade. ICMP real só com agent/VPS (fase 3) |
 | Heartbeat (cron) | ✅ | Endpoint push `/heartbeat/:token` + sweep de staleness no cron |
 | DNS monitor (pago lá) | ✅ de graça | DoH `https://cloudflare-dns.com/dns-query` (JSON) |

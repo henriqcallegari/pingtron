@@ -25,6 +25,7 @@
 Detalhado em `docs/ARCHITECTURE.md`. Resumo:
 
 - **Ping (ICMP) é impossível** em Workers (sem raw sockets). O monitor TCP/porta cobre "host responde na porta X".
+- **TCP tem pegadinhas da plataforma** (verificado em produção): o proxy de sockets da Cloudflare bloqueia conexões para **IPs da própria Cloudflare** (ex.: `1.1.1.1`) e falha em hosts de HTTP através do proxy CF (ex.: `example.com:443` diz "consider using fetch instead"). Para alvos comuns não-CF funciona (ex.: `dns.google:853` → ok). Para portas web (80/443) de sites atrás da Cloudflare, prefira o monitor HTTP.
 - **SSL/domain expiry** não vêm prontos: o `fetch` não expõe o certificado. Roadmap: domain expiry via RDAP (HTTPS, viável em Workers) e SSL via API externa/worker dedicado.
 - **Free da Cloudflare**: 100k requests/dia, **10 ms de CPU/invocação**, 50 subrequests/invocação, 6 conexões simultâneas, 5 cron triggers/conta, D1 com 5M leituras e 100k escritas/dia. O código foi desenhado para isso (teto de 40 checks/run, concorrência 5, checks em lote).
 - **Localização única**: o cron roda num PoP só (sem multi-location como no UptimeRobot pago).
