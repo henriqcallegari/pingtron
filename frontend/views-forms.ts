@@ -1,27 +1,5 @@
 import { api, esc, fmtDate, logout } from "./api";
-import { logo, navigate, toast } from "./views-public";
-
-function shell(content: string, active: string, userEmail: string): string {
-  const nav = (path: string, label: string, key: string) =>
-    `<a class="side-link ${active === key ? "active" : ""}" href="${path}">${label}</a>`;
-  return `
-  <div class="layout">
-    <aside class="sidebar">
-      ${logo(30)}
-      <nav class="side-nav">
-        ${nav("/app", "Dashboard", "dash")}
-        ${nav("/app/monitors/new", "＋ Novo monitor", "new")}
-        ${nav("/app/projects", "Projetos &amp; Status", "projects")}
-        ${nav("/app/settings", "Configurações", "settings")}
-      </nav>
-      <div class="side-foot">
-        <div class="mono muted small">${esc(userEmail)}</div>
-        <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">Sair</button>
-      </div>
-    </aside>
-    <main class="content">${content}</main>
-  </div>`;
-}
+import { appShell as shell, navigate, toast } from "./views-public";
 
 function bindShell(root: HTMLElement): void {
   root.querySelector("#logout-btn")?.addEventListener("click", async () => {

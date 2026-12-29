@@ -5,7 +5,7 @@ export function drawResponseChart(
 ): void {
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 640;
-  const height = 180;
+  const height = 190;
   canvas.width = width * dpr;
   canvas.height = height * dpr;
   canvas.style.height = `${height}px`;
@@ -14,19 +14,20 @@ export function drawResponseChart(
   g.scale(dpr, dpr);
   g.clearRect(0, 0, width, height);
 
-  const padL = 44;
-  const padR = 12;
-  const padT = 12;
-  const padB = 24;
+  const padL = 48;
+  const padR = 14;
+  const padT = 14;
+  const padB = 26;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
   const values = points.map((p) => p.response_time_ms ?? 0);
   const maxVal = Math.max(100, ...values) * 1.15;
 
-  // grid
-  g.strokeStyle = "rgba(148,163,184,0.15)";
-  g.fillStyle = "rgba(148,163,184,0.8)";
+  // Grid
+  g.strokeStyle = "rgba(148,163,184,0.10)";
+  g.setLineDash([4, 5]);
+  g.fillStyle = "rgba(139,154,180,0.85)";
   g.font = "11px system-ui, sans-serif";
   g.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
@@ -38,46 +39,63 @@ export function drawResponseChart(
     const label = Math.round(maxVal * (1 - i / 3));
     g.fillText(`${label}ms`, 4, y + 4);
   }
+  g.setLineDash([]);
 
   if (points.length < 2) {
-    g.fillStyle = "rgba(148,163,184,0.9)";
-    g.fillText("Sem dados suficientes ainda — aguarde os checks.", padL + 8, padT + 20);
+    g.fillStyle = "rgba(139,154,180,0.9)";
+    g.fillText("Sem dados suficientes ainda — aguarde os checks.", padL + 8, padT + 22);
     return;
   }
 
   const x = (i: number) => padL + (plotW * i) / (points.length - 1);
   const y = (v: number) => padT + plotH - (v / maxVal) * plotH;
 
-  // area
+  // Area gradient
   g.beginPath();
   g.moveTo(x(0), y(values[0] ?? 0));
   for (let i = 1; i < points.length; i++) g.lineTo(x(i), y(values[i] ?? 0));
   g.lineTo(x(points.length - 1), padT + plotH);
   g.lineTo(x(0), padT + plotH);
   g.closePath();
-  g.fillStyle = "rgba(16,185,129,0.14)";
+  const grad = g.createLinearGradient(0, padT, 0, padT + plotH);
+  grad.addColorStop(0, "rgba(52,211,153,0.24)");
+  grad.addColorStop(1, "rgba(52,211,153,0.01)");
+  g.fillStyle = grad;
   g.fill();
 
-  // line segments colored by status
+  // Line segments colored by status
+  g.lineJoin = "round";
+  g.lineCap = "round";
   for (let i = 1; i < points.length; i++) {
     const p = points[i]!;
     g.beginPath();
     g.moveTo(x(i - 1), y(values[i - 1] ?? 0));
     g.lineTo(x(i), y(values[i] ?? 0));
-    g.strokeStyle = p.status ? "#10b981" : "#ef4444";
-    g.lineWidth = 1.8;
+    g.strokeStyle = p.status ? "#34d399" : "#fb7185";
+    g.lineWidth = 2;
+    g.shadowColor = p.status ? "rgba(52,211,153,0.45)" : "rgba(251,113,133,0.5)";
+    g.shadowBlur = 8;
     g.stroke();
   }
+  g.shadowBlur = 0;
+
+  // Failure markers
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!;
+    if (p.status) continue;
     g.beginPath();
-    g.arc(x(i), y(values[i] ?? 0), p.status ? 1.6 : 3, 0, Math.PI * 2);
-    g.fillStyle = p.status ? "#10b981" : "#ef4444";
+    g.arc(x(i), y(values[i] ?? 0), 3.5, 0, Math.PI * 2);
+    g.fillStyle = "#fb7185";
     g.fill();
+    g.beginPath();
+    g.arc(x(i), y(values[i] ?? 0), 6.5, 0, Math.PI * 2);
+    g.strokeStyle = "rgba(251,113,133,0.35)";
+    g.lineWidth = 1.5;
+    g.stroke();
   }
 
-  // x labels: first / middle / last
-  g.fillStyle = "rgba(148,163,184,0.85)";
+  // X labels: first / middle / last
+  g.fillStyle = "rgba(139,154,180,0.9)";
   const fmt = (iso: string) =>
     new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   g.fillText(fmt(points[0]!.checked_at), padL, height - 6);

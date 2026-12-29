@@ -1,7 +1,38 @@
 import { api, esc, fmtDate, setAccessToken } from "./api";
 
 export function logo(size = 34): string {
-  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="#10b981"/><path d="M7 16h5l2-6 3 12 2-6h6" stroke="#0b1220" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Pingtron</strong></span>`;
+  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="pt-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs><rect x="2" y="2" width="32" height="32" rx="10" fill="#0d1f1c" stroke="#34d399" stroke-opacity="0.38"/><path d="M6 18h5.5l2.4-6.5 3.6 13 2.6-6.5H30" stroke="url(#pt-logo-grad)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Pingtron</strong></span>`;
+}
+
+const NAV_ICONS: Record<string, string> = {
+  dash: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  new: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  projects: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 5 9-5"/>',
+  settings: '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="11" cy="17" r="2" fill="currentColor" stroke="none"/>',
+};
+
+/** Shell compartilhado das telas autenticadas. */
+export function appShell(content: string, active: string, userEmail: string): string {
+  const nav = (path: string, label: string, key: string) =>
+    `<a class="side-link ${active === key ? "active" : ""}" href="${path}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[key] ?? ""}</svg>${label}</a>`;
+  const initial = (userEmail.trim()[0] ?? "?").toUpperCase();
+  return `
+  <div class="layout">
+    <aside class="sidebar">
+      ${logo(30)}
+      <nav class="side-nav">
+        ${nav("/app", "Dashboard", "dash")}
+        ${nav("/app/monitors/new", "＋ Novo monitor", "new")}
+        ${nav("/app/projects", "Projetos &amp; Status", "projects")}
+        ${nav("/app/settings", "Configurações", "settings")}
+      </nav>
+      <div class="side-foot">
+        <div class="side-user"><span class="side-user-avatar">${esc(initial)}</span><span class="side-user-email mono" title="${esc(userEmail)}">${esc(userEmail)}</span></div>
+        <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">Sair</button>
+      </div>
+    </aside>
+    <main class="content">${content}</main>
+  </div>`;
 }
 
 export function toast(message: string, kind: "ok" | "err" = "ok"): void {
