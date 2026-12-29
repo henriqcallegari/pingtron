@@ -1,0 +1,271 @@
+import type { MonitorRow } from "./db";
+
+export interface CheckResult {
+  ok: boolean;
+  responseTimeMs: number | null;
+  statusCode: number | null;
+  error: string | null;
+}
+
+export interface RunOptions {
+  allowPrivate?: boolean; // tests only
+  fetchFn?: typeof fetch;
+  now?: () => number;
+}
+
+const MAX_BODY_BYTES = 512 * 1024;
+
+function fail(error: string, ms: number | null = null, statusCode: number | null = null): CheckResult {
+  return { ok: false, responseTimeMs: ms, statusCode, error };
+}
+
+/** Blocks obvious SSRF targets (loopback/private/link-local/metadata hostnames & IPs). */
+export function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+  if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  }
+  return false;
+}
+
+export function parseTcpTarget(target: string, fallbackPort: number | null): { host: string; port: number } {
+  const raw = target.trim();
+  try {
+    const u = new URL(raw.includes("://") ? raw : `tcp://${raw}`);
+    return { host: u.hostname, port: u.port ? Number(u.port) : (fallbackPort ?? 80) };
+  } catch {
+    const [host, portStr] = raw.split(":");
+    return { host: host ?? raw, port: portStr ? Number(portStr) : (fallbackPort ?? 80) };
+  }
+}
+
+export function hostnameOf(target: string): string {
+  const raw = target.trim();
+  try {
+    return new URL(raw.includes("://") ? raw : `https://${raw}`).hostname;
+  } catch {
+    return raw.split(/[/:]/)[0] ?? raw;
+  }
+}
+
+async function timedFetch(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readBodyCapped(response: Response): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      chunks.push(value);
+      if (total >= MAX_BODY_BYTES) {
+        await reader.cancel();
+        break;
+      }
+    }
+  } catch {
+    // partial body is fine for keyword checks
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* noop */
+    }
+  }
+  const merged = new Uint8Array(Math.min(total, MAX_BODY_BYTES));
+  let offset = 0;
+  for (const c of chunks) {
+    if (offset >= merged.length) break;
+    merged.set(c.subarray(0, merged.length - offset), offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+function parseHeadersJson(raw: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw || "{}") as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === "string") out[k] = v;
+      }
+      return out;
+    }
+  } catch {
+    /* ignore invalid header JSON */
+  }
+  return {};
+}
+
+export async function checkHttp(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const nowFn = opts.now ?? (() => performance.now());
+  const url = monitor.target.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return fail("URL inválida");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fail("Somente http/https são suportados");
+  if (!opts.allowPrivate && isPrivateHost(parsed.hostname)) return fail("Destino bloqueado por segurança (SSRF)");
+
+  const start = nowFn();
+  const timeoutMs = Math.max(1, monitor.timeout_seconds) * 1000;
+  try {
+    const method = (monitor.http_method || "GET").toUpperCase();
+    const response = await timedFetch(
+      fetchFn,
+      url,
+      {
+        method,
+        headers: { "User-Agent": "Pingtron/0.1 (+https://pingtron.dev)", ...parseHeadersJson(monitor.headers_json) },
+        body: method === "GET" || method === "HEAD" ? undefined : (monitor.body_text ?? undefined),
+        redirect: "follow",
+      },
+      timeoutMs,
+    );
+    const ms = Math.round(nowFn() - start);
+
+    const inRange = response.status >= monitor.expected_status_min && response.status <= monitor.expected_status_max;
+
+    if (monitor.type === "keyword") {
+      if (!monitor.keyword) return fail("Keyword não configurada", ms, response.status);
+      if (!inRange) {
+        try {
+          await response.body?.cancel();
+        } catch {
+          /* noop */
+        }
+        return fail(`Status ${response.status} fora do esperado (${monitor.expected_status_min}-${monitor.expected_status_max})`, ms, response.status);
+      }
+      const body = await readBodyCapped(response);
+      const haystack = monitor.keyword_case_sensitive === 1 ? body : body.toLowerCase();
+      const needle = monitor.keyword_case_sensitive === 1 ? monitor.keyword : monitor.keyword.toLowerCase();
+      const found = haystack.includes(needle);
+      const ok = monitor.keyword_negated === 1 ? !found : found;
+      return ok
+        ? { ok: true, responseTimeMs: ms, statusCode: response.status, error: null }
+        : fail(monitor.keyword_negated === 1 ? "Keyword proibida encontrada na resposta" : "Keyword não encontrada na resposta", ms, response.status);
+    }
+
+    try {
+      await response.body?.cancel();
+    } catch {
+      /* noop */
+    }
+    return inRange
+      ? { ok: true, responseTimeMs: ms, statusCode: response.status, error: null }
+      : fail(`Status ${response.status} fora do esperado (${monitor.expected_status_min}-${monitor.expected_status_max})`, ms, response.status);
+  } catch (err) {
+    const ms = Math.round(nowFn() - start);
+    const msg = err instanceof Error ? err.message : String(err);
+    return fail(/abort|timeout/i.test(msg) ? `Timeout após ${monitor.timeout_seconds}s` : `Falha de conexão: ${msg}`, ms);
+  }
+}
+
+export async function checkTcp(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
+  const fallbackPort = monitor.port ?? (monitor.target.startsWith("https") ? 443 : 80);
+  const { host, port } = parseTcpTarget(monitor.target, fallbackPort);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return fail("Alvo TCP inválido (esperado host:porta)");
+  if (!opts.allowPrivate && isPrivateHost(host)) return fail("Destino bloqueado por segurança (SSRF)");
+
+  const start = performance.now();
+  const timeoutMs = Math.max(1, monitor.timeout_seconds) * 1000;
+  let socket: { close(): void } | null = null;
+  try {
+    // Dynamic import: `cloudflare:sockets` only exists inside the Workers runtime.
+    const mod = (await import(/* @vite-ignore */ "cloudflare:sockets")) as unknown as {
+      connect: (addr: { hostname: string; port: number }) => { opened: Promise<void>; close(): void };
+    };
+    const opened = mod.connect({ hostname: host, port });
+    socket = opened;
+    await Promise.race([
+      opened.opened,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
+    ]);
+    const ms = Math.round(performance.now() - start);
+    return { ok: true, responseTimeMs: ms, statusCode: null, error: null };
+  } catch (err) {
+    const ms = Math.round(performance.now() - start);
+    const msg = err instanceof Error ? err.message : String(err);
+    return fail(msg === "timeout" ? `Timeout após ${monitor.timeout_seconds}s` : `Conexão recusada/falhou: ${msg}`, ms);
+  } finally {
+    try {
+      socket?.close();
+    } catch {
+      /* noop */
+    }
+  }
+}
+
+export async function checkDns(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const host = hostnameOf(monitor.target);
+  if (!host) return fail("Hostname inválido para DNS");
+  if (!opts.allowPrivate && isPrivateHost(host)) return fail("Destino bloqueado por segurança (SSRF)");
+
+  const type = (monitor.dns_record_type || "A").toUpperCase();
+  const start = performance.now();
+  try {
+    const response = await timedFetch(
+      fetchFn,
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${encodeURIComponent(type)}`,
+      { headers: { Accept: "application/dns-json" } },
+      Math.max(1, monitor.timeout_seconds) * 1000,
+    );
+    const ms = Math.round(performance.now() - start);
+    if (!response.ok) return fail(`DoH respondeu HTTP ${response.status}`, ms, response.status);
+    const data = (await response.json()) as { Status?: number; Answer?: unknown[]; Authority?: unknown[] };
+    const answers = Array.isArray(data.Answer) ? data.Answer : [];
+    if (data.Status !== 0) return fail(`DNS retornou código ${data.Status} (NXDOMAIN/erro)`, ms, response.status);
+    return answers.length > 0
+      ? { ok: true, responseTimeMs: ms, statusCode: response.status, error: null }
+      : fail(`Nenhum registro ${type} encontrado para ${host}`, ms, response.status);
+  } catch (err) {
+    const ms = Math.round(performance.now() - start);
+    return fail(`Falha na consulta DNS: ${err instanceof Error ? err.message : String(err)}`, ms);
+  }
+}
+
+/** Dispatches a check by monitor type. Heartbeat monitors are never polled. */
+export async function runCheck(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
+  switch (monitor.type) {
+    case "tcp":
+      return checkTcp(monitor, opts);
+    case "dns":
+      return checkDns(monitor, opts);
+    case "heartbeat":
+      return fail("Monitor heartbeat não é verificado por polling");
+    case "http":
+    case "keyword":
+    default:
+      return checkHttp(monitor, opts);
+  }
+}

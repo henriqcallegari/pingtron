@@ -1,0 +1,26 @@
+{
+  "name": "pingtron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pingtron — monitoramento de uptime (recriação melhorada do UptimeRobot) sobre Cloudflare Workers + D1 (plano free)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "wrangler dev --local --port 8787",
+    "dev:full": "npm run build && wrangler dev --local --port 8787",
+    "build": "tsc -p tsconfig.app.json && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.app.json --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply pingtron --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pingtron --remote",
+    "deploy": "npm run build && wrangler deploy",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.177.0"
+  }
+}

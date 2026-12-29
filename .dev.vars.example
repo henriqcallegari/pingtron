@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local dev:  cp .dev.vars.example .dev.vars
+# Production: use `wrangler secret put JWT_SECRET` (never commit real secrets).
+JWT_SECRET=dev-only-change-me-32chars-minimum
+ENVIRONMENT=development
+PASSWORD_PBKDF2_ITERATIONS=100000
+# Optional: enables Telegram alerts (bot token). Chat id is per-monitor.
+# TELEGRAM_BOT_TOKEN=
+# Optional: shared secret to trigger checks manually (not used by the UI).
+# CRON_SECRET=

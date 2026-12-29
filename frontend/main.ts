@@ -1,0 +1,63 @@
+import "./style.css";
+import { ensureSession, isLoggedIn } from "./api";
+import { renderLanding, renderLogin, renderPublicStatus, renderRegister, toast } from "./views-public";
+import { renderApp } from "./views-app";
+
+const root = document.getElementById("app")!;
+
+async function route(): Promise<void> {
+  const path = window.location.pathname;
+
+  // Intercept SPA links (plain <a href="/...">) without full reloads.
+  const statusMatch = /^\/status\/([^/]+)$/.exec(path);
+  if (statusMatch) {
+    await renderPublicStatus(root, decodeURIComponent(statusMatch[1]!));
+    return;
+  }
+  if (path === "/" || path === "") {
+    if (isLoggedIn() || (await ensureSession())) {
+      window.history.replaceState({}, "", "/app");
+      await renderApp(root, "/app");
+      return;
+    }
+    renderLanding(root);
+    return;
+  }
+  if (path === "/login") {
+    renderLogin(root);
+    return;
+  }
+  if (path === "/register") {
+    renderRegister(root);
+    return;
+  }
+  if (path.startsWith("/app")) {
+    await renderApp(root, path);
+    return;
+  }
+  renderLanding(root);
+}
+
+document.addEventListener("click", (ev) => {
+  const target = ev.target as HTMLElement;
+  const anchor = target.closest<HTMLAnchorElement>("a[href]");
+  if (!anchor) return;
+  const href = anchor.getAttribute("href");
+  if (!href || !href.startsWith("/") || href.startsWith("//")) return;
+  if (anchor.target === "_blank" || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  ev.preventDefault();
+  if (window.location.pathname !== href) window.history.pushState({}, "", href);
+  void route().catch((err) => {
+    console.error(err);
+    toast(err instanceof Error ? err.message : "Erro ao navegar", "err");
+  });
+});
+
+window.addEventListener("popstate", () => {
+  void route().catch((err) => console.error(err));
+});
+
+void route().catch((err) => {
+  console.error(err);
+  root.innerHTML = `<main class="auth-wrap"><div class="card auth-card"><h1>Algo deu errado</h1><p class="muted">${String(err)}</p></div></main>`;
+});

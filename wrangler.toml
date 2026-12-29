@@ -1,0 +1,37 @@
+name = "pingtron"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+
+# Frontend (Vite) build output served as Workers Static Assets (free + unlimited).
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/heartbeat/*"]
+
+# API gets the Worker; the SPA and static files are served straight from assets.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pingtron"
+database_id = "3fddb4d9-6fe0-4e7a-b83a-35f76f736f51"
+migrations_dir = "migrations"
+
+# Free plan allows 5 cron triggers per account: every-minute checks + daily cleanup.
+[triggers]
+crons = ["* * * * *", "30 3 * * *"]
+
+[vars]
+ENVIRONMENT = "production"
+PASSWORD_PBKDF2_ITERATIONS = "100000"
+CHECK_RETENTION_DAYS = "90"
+MAX_MONITORS_PER_USER = "50"
+
+[observability]
+enabled = true
+
+# Optional email alerts (Cloudflare Email Service). Uncomment after enabling
+# Email Sending on a zone and creating the binding; alerts degrade to log-only without it.
+# [[send_email]]
+# name = "EMAIL"
+# remote = true

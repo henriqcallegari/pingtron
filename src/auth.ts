@@ -1,0 +1,220 @@
+import { HttpError, jwtSecret, type Env } from "./env";
+import { newId, nowMs, type UserRow } from "./db";
+import { clientIp, type Ctx } from "./http";
+
+// ---------- encoding helpers ----------
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+export function b64urlEncode(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function b64urlDecode(str: string): Uint8Array {
+  const b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", enc.encode(input));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+// ---------- password hashing (PBKDF2-SHA256, iterations stored per hash) ----------
+export function defaultIterations(env: Env): number {
+  const n = Number(env.PASSWORD_PBKDF2_ITERATIONS ?? "");
+  return Number.isFinite(n) && n >= 1000 ? Math.floor(n) : 100_000;
+}
+
+export async function hashPassword(password: string, env: Env): Promise<string> {
+  const iterations = defaultIterations(env);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    256,
+  );
+  return `pbkdf2$${iterations}$${b64urlEncode(salt)}$${b64urlEncode(new Uint8Array(bits))}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  try {
+    const [scheme, iterStr, saltB64, hashB64] = stored.split("$");
+    if (scheme !== "pbkdf2" || !iterStr || !saltB64 || !hashB64) return false;
+    const iterations = Number(iterStr);
+    const salt = b64urlDecode(saltB64);
+    const expected = b64urlDecode(hashB64);
+    const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
+    return timingSafeEqual(new Uint8Array(bits), expected);
+  } catch {
+    return false;
+  }
+}
+
+export function needsRehash(stored: string, env: Env): boolean {
+  const iter = Number(stored.split("$")[1] ?? 0);
+  return !Number.isFinite(iter) || iter < defaultIterations(env);
+}
+
+// ---------- JWT (HS256) ----------
+const ACCESS_TTL_SECONDS = 15 * 60;
+
+export async function signJwt(payload: Record<string, unknown>, secret: string, ttlSeconds: number): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64urlEncode(enc.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const body = b64urlEncode(enc.encode(JSON.stringify({ ...payload, iat: now, exp: now + ttlSeconds })));
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(`${header}.${body}`));
+  return `${header}.${body}.${b64urlEncode(new Uint8Array(sig))}`;
+}
+
+export async function verifyJwt(token: string, secret: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const [header, body, sig] = parts as [string, string, string];
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const ok = await crypto.subtle.verify("HMAC", key, b64urlDecode(sig), enc.encode(`${header}.${body}`));
+    if (!ok) return null;
+    const payload = JSON.parse(dec.decode(b64urlDecode(body))) as Record<string, unknown>;
+    if (typeof payload.exp !== "number" || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- refresh tokens (opaque, hashed at rest, rotating) ----------
+export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const REFRESH_COOKIE = "pt_refresh";
+
+export async function issueRefreshToken(env: Env, userId: string): Promise<string> {
+  const raw = b64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const hash = await sha256Hex(raw);
+  const now = nowMs();
+  await env.DB.prepare(
+    "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(newId(), userId, hash, now + REFRESH_TTL_MS, now)
+    .run();
+  return raw;
+}
+
+export function refreshCookieHeader(env: Env, request: Request, rawToken: string, maxAgeSeconds: number): string {
+  const hostname = new URL(request.url).hostname;
+  const secure = request.url.startsWith("https:") || hostname === "localhost" || hostname === "127.0.0.1";
+  void env;
+  return [
+    `${REFRESH_COOKIE}=${rawToken}`,
+    "Path=/api/v1/auth",
+    "HttpOnly",
+    "SameSite=Strict",
+    maxAgeSeconds > 0 ? `Max-Age=${maxAgeSeconds}` : "Max-Age=0",
+    secure ? "Secure" : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+export function readCookie(request: Request, name: string): string | null {
+  const header = request.headers.get("Cookie");
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+// Rotate: returns new raw token or throws. Reuse of a revoked token revokes all user tokens.
+export async function rotateRefreshToken(env: Env, rawToken: string): Promise<{ userId: string; raw: string }> {
+  const hash = await sha256Hex(rawToken);
+  const row = await env.DB.prepare("SELECT * FROM refresh_tokens WHERE token_hash = ?")
+    .bind(hash)
+    .first<{ user_id: string; expires_at: number; revoked_at: number | null }>();
+  if (!row) throw new HttpError(401, "Refresh token inválido", "invalid_refresh_token");
+  const now = nowMs();
+  if (row.revoked_at !== null) {
+    // Token reuse after rotation => possible theft. Kill every session of the user.
+    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+      .bind(now, row.user_id)
+      .run();
+    throw new HttpError(401, "Refresh token reutilizado; sessões encerradas", "refresh_token_reuse");
+  }
+  if (row.expires_at < now) throw new HttpError(401, "Refresh token expirado", "invalid_refresh_token");
+  await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ?").bind(now, hash).run();
+  const raw = await issueRefreshToken(env, row.user_id);
+  return { userId: row.user_id, raw };
+}
+
+export async function revokeRefreshToken(env: Env, rawToken: string): Promise<void> {
+  const hash = await sha256Hex(rawToken);
+  await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL")
+    .bind(nowMs(), hash)
+    .run();
+}
+
+// ---------- API keys (personal, for external integrations) ----------
+export async function generateApiKey(): Promise<{ raw: string; hash: string; prefix: string }> {
+  const raw = `ptk_${b64urlEncode(crypto.getRandomValues(new Uint8Array(32)))}`;
+  return { raw, hash: await sha256Hex(raw), prefix: raw.slice(0, 12) };
+}
+
+// ---------- authentication middleware ----------
+export async function authenticate(ctx: Ctx): Promise<string> {
+  const header = ctx.request.headers.get("Authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) throw new HttpError(401, "Não autenticado", "unauthenticated");
+
+  if (token.startsWith("ptk_")) {
+    const hash = await sha256Hex(token);
+    const user = await ctx.env.DB.prepare("SELECT id FROM users WHERE api_key_hash = ?")
+      .bind(hash)
+      .first<{ id: string }>();
+    if (!user) throw new HttpError(401, "API key inválida", "unauthenticated");
+    return user.id;
+  }
+
+  const payload = await verifyJwt(token, jwtSecret(ctx.env));
+  const sub = payload?.sub;
+  if (!payload || typeof sub !== "string") throw new HttpError(401, "Token inválido ou expirado", "unauthenticated");
+  return sub;
+}
+
+export async function loadUser(env: Env, userId: string): Promise<UserRow> {
+  const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
+  if (!user) throw new HttpError(401, "Usuário não encontrado", "unauthenticated");
+  return user;
+}
+
+// ---------- tiny in-isolate rate limiter for auth endpoints ----------
+const attempts = new Map<string, { windowStart: number; count: number }>();
+
+export function rateLimitAuth(ctx: Ctx): void {
+  const key = `${clientIp(ctx.request)}:${ctx.request.url}`;
+  const now = Date.now();
+  const entry = attempts.get(key);
+  if (!entry || now - entry.windowStart > 60_000) {
+    attempts.set(key, { windowStart: now, count: 1 });
+    return;
+  }
+  entry.count++;
+  if (entry.count > 20) throw new HttpError(429, "Muitas tentativas. Tente novamente em instantes.", "rate_limited");
+}
+
+export { ACCESS_TTL_SECONDS };

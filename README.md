@@ -1,0 +1,126 @@
+# ⚡ Pingtron
+
+**Monitoramento de uptime** — uma recriação melhorada do [UptimeRobot](https://uptimerobot.com), rodando **100% na Cloudflare (plano free)**: Workers + D1 + Cron Triggers + Static Assets. Sem servidor, sem Docker, sem banco para administrar.
+
+> Nasceu a partir do projeto legado `uptime-saas` (FastAPI + Postgres + Redis, ver `docs/ARCHITECTURE.md` para o overview e o mapeamento completo). O legado continua intocado em `C:\projetos\uptime-saas`; o Pingtron é um repositório novo.
+
+**🟢 No ar:** https://pingtron.henrique-sampaio.workers.dev (Worker + D1 `pingtron` + crons de 1 min, deploy v0.1.0)
+
+## O que já funciona (v0.1 — MVP)
+
+| Área | Recursos |
+|---|---|
+| **Tipos de monitor** | 🌐 HTTP(s) (método, headers, body, status esperado configurável, redirects) · 🔤 Keyword (contém/não-contém, case-sensitive opcional) · 🔌 TCP/porta (`cloudflare:sockets`) · DNS (via DoH `cloudflare-dns.com`) · 💓 Heartbeat/push (jobs e cron) |
+| **Agendamento** | Cron Trigger **a cada minuto**; intervalo por monitor de 1 min a 1 dia (padrão 5 min, igual ao free do UptimeRobot) |
+| **Alertas** | Slack, Discord, Telegram, **webhook genérico** (POST JSON p/ n8n/Zapier/seu sistema), email via Cloudflare Email Service (opcional). Threshold de falhas configurável, alertas só em transições (down/recovery) |
+| **Status page** | Pública por projeto: uptime 30d, timeline 24h (288 blocos de 5 min), SLA mensal, incidentes recentes. Token rotacionável |
+| **Histórico** | Checks com retenção de 90 dias (limpeza diária), stats 1–365d, timeline, incidentes com duração/downtime |
+| **Manutenção** | Janelas por projeto ou monitor — pula checks, sem alerta falso |
+| **Contas** | Email/senha (PBKDF2-SHA256), JWT 15 min + refresh rotativo em cookie HttpOnly (com reuse-detection), **API key pessoal** (`ptk_…`) para integrações |
+| **Quotas (plano Pingtron free = paridade UptimeRobot free)** | 50 monitores/conta (configurável), intervalo mínimo 60s |
+| **Frontend** | SPA (Vite + TS vanilla, zero deps de UI) servida como Static Asset do próprio Worker; dashboard, detalhe com gráfico, projetos, settings |
+
+## Limites honestos da plataforma (por que não é 1:1)
+
+Detalhado em `docs/ARCHITECTURE.md`. Resumo:
+
+- **Ping (ICMP) é impossível** em Workers (sem raw sockets). O monitor TCP/porta cobre "host responde na porta X".
+- **SSL/domain expiry** não vêm prontos: o `fetch` não expõe o certificado. Roadmap: domain expiry via RDAP (HTTPS, viável em Workers) e SSL via API externa/worker dedicado.
+- **Free da Cloudflare**: 100k requests/dia, **10 ms de CPU/invocação**, 50 subrequests/invocação, 6 conexões simultâneas, 5 cron triggers/conta, D1 com 5M leituras e 100k escritas/dia. O código foi desenhado para isso (teto de 40 checks/run, concorrência 5, checks em lote).
+- **Localização única**: o cron roda num PoP só (sem multi-location como no UptimeRobot pago).
+
+## Rodar localmente
+
+Pré-requisitos: Node 20+.
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars   # segredos locais (dev only)
+npm run db:migrate:local         # D1 local (Miniflare/SQLite)
+npm run build                    # build do frontend -> dist/
+npm run dev:worker               # Worker em http://localhost:8787 (API + SPA)
+```
+
+Opcional (hot-reload do frontend): `npm run dev` (Vite :5173, proxy `/api` → :8787).
+
+Testar o cron localmente (o trigger não roda sozinho em dev):
+
+```bash
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*+*+*+*+*"
+```
+
+Smoke test completo (auth, CRUD, check-now, heartbeat, status pública, SPA):
+
+```bash
+npm run smoke                                   # contra :8787
+node scripts/smoke.mjs --base-url https://pingtron.…workers.dev --monitor-url https://example.com
+```
+
+Testes unitários (auth/JWT/API key, checks HTTP/keyword/DNS mockados, guarda SSRF):
+
+```bash
+npm test
+npm run typecheck
+```
+
+## Deploy na Cloudflare (free)
+
+```bash
+npx wrangler login
+npx wrangler d1 create pingtron          # copie o database_id para wrangler.toml
+npm run db:migrate:remote
+npx wrangler secret put JWT_SECRET       # segredo aleatório longo (nunca commitar)
+# opcionais:
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npm run deploy                           # build + wrangler deploy
+```
+
+E-mail de alerta: habilite o **Email Sending** numa zona, descomente o binding `send_email` em `wrangler.toml` e redeploy. Sem o binding, o campo de email fica salvo e os alertas de email são pulados com log (os demais canais funcionam).
+
+## API (resumo)
+
+Base `/api/v1`. Auth: `Authorization: Bearer <jwt>` **ou** `Authorization: Bearer ptk_…` (API key).
+
+```
+POST /auth/register | /auth/login | /auth/refresh | /auth/logout
+GET  /me | POST /me/api-key/rotate | GET /me/usage
+GET|POST /projects · PUT|DELETE /projects/:id
+PUT  /projects/:id/status-page · POST /projects/:id/status-page/rotate-token
+GET|POST /monitors · GET|PUT|DELETE /monitors/:id
+POST /monitors/:id/pause|resume|check-now
+GET  /monitors/:id/checks|stats|timeline|incidents|incidents/summary|heartbeat-info
+GET|POST /maintenance · DELETE /maintenance/:id
+GET  /public/projects/:token        (status page JSON)
+GET  /public/monitors/:token
+POST|GET /heartbeat/:token           (sem auth — token é o segredo)
+GET  /health
+```
+
+Exemplo:
+
+```bash
+curl -X POST https://SEU-WORKER/api/v1/monitors \
+  -H "Authorization: Bearer ptk_…" -H "Content-Type: application/json" \
+  -d '{"name":"Meu site","type":"http","target":"https://example.com","interval_seconds":300}'
+```
+
+## Estrutura
+
+```
+src/            Worker (TS, sem framework)
+  index.ts      router + fetch/scheduled handlers
+  cron.ts       due checks, máquina de estados, incidentes, cleanup
+  checks.ts     HTTP/keyword/TCP/DNS + guarda SSRF
+  alerts.ts     Slack/Discord/Telegram/webhook/email
+  auth.ts       PBKDF2, JWT, refresh rotativo, API keys
+frontend/       SPA Vite (views públicas + app)
+migrations/     schema D1
+tests/          vitest (lógica de auth e checks)
+scripts/smoke.mjs
+docs/ARCHITECTURE.md
+```
+
+## Roadmap
+
+- **Fase 2**: domain expiry (RDAP), alertas com retry/log, confirmação por email + reset de senha, status page com domínio customizado, multi-região via fila/localizações do cron, "agent" para Ping ICMP multi-location.
+- **Fase 3**: planos pagos (componentes de status page, SLA reports, integrações SMS/voz via provedor), billing.

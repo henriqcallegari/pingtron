@@ -1,0 +1,428 @@
+import { api, esc, fmtDate, logout } from "./api";
+import { logo, navigate, toast } from "./views-public";
+
+function shell(content: string, active: string, userEmail: string): string {
+  const nav = (path: string, label: string, key: string) =>
+    `<a class="side-link ${active === key ? "active" : ""}" href="${path}">${label}</a>`;
+  return `
+  <div class="layout">
+    <aside class="sidebar">
+      ${logo(30)}
+      <nav class="side-nav">
+        ${nav("/app", "Dashboard", "dash")}
+        ${nav("/app/monitors/new", "＋ Novo monitor", "new")}
+        ${nav("/app/projects", "Projetos &amp; Status", "projects")}
+        ${nav("/app/settings", "Configurações", "settings")}
+      </nav>
+      <div class="side-foot">
+        <div class="mono muted small">${esc(userEmail)}</div>
+        <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">Sair</button>
+      </div>
+    </aside>
+    <main class="content">${content}</main>
+  </div>`;
+}
+
+function bindShell(root: HTMLElement): void {
+  root.querySelector("#logout-btn")?.addEventListener("click", async () => {
+    await logout();
+    navigate("/");
+  });
+}
+
+const TARGET_HELP: Record<string, string> = {
+  http: "URL completa, ex.: https://meusite.com/health",
+  keyword: "URL completa; responderemos verificando se o texto aparece na resposta.",
+  tcp: "Host e porta, ex.: db.meusite.com:5432 (ou preencha a porta abaixo)",
+  dns: "Hostname, ex.: meusite.com",
+  heartbeat: "Sem destino: seu job chama a URL de ping gerada após salvar.",
+};
+
+export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any | null): Promise<void> {
+  const projects = await api("/projects").catch(() => []);
+  const isEdit = !!monitor;
+  const v = monitor ?? {
+    name: "",
+    type: "http",
+    target: "",
+    interval_seconds: 300,
+    timeout_seconds: 10,
+    http_method: "GET",
+    expected_status_min: 200,
+    expected_status_max: 399,
+    keyword: "",
+    keyword_negated: false,
+    keyword_case_sensitive: false,
+    port: null,
+    dns_record_type: "A",
+    heartbeat_period_seconds: 300,
+    heartbeat_grace_seconds: 60,
+    failure_threshold: 1,
+    alert_enabled: true,
+    alert_email: "",
+    telegram_chat_id: "",
+    project_id: projects[0]?.id ?? "",
+    alerts_configured: { slack: false, discord: false, telegram: false, webhook: false, email: false },
+  };
+
+  const content = `
+    <a class="muted back-link" href="${isEdit ? `/app/monitors/${monitor.id}` : "/app"}">← Voltar</a>
+    <div class="page-head"><div><h1>${isEdit ? "Editar monitor" : "Novo monitor"}</h1>
+    <p class="muted">Checks a cada minuto via Cloudflare Cron. No plano free do Pingtron: até 50 monitores.</p></div></div>
+
+    <form id="monitor-form" class="card form form-wide">
+      <label>Nome<input name="name" required maxlength="120" value="${esc(v.name)}" placeholder="Meu site principal" /></label>
+
+      <label>Tipo
+        <select name="type" id="type-select">
+          <option value="http" ${v.type === "http" ? "selected" : ""}>🌐 HTTP(s)</option>
+          <option value="keyword" ${v.type === "keyword" ? "selected" : ""}>🔤 Keyword</option>
+          <option value="tcp" ${v.type === "tcp" ? "selected" : ""}>🔌 TCP / Porta</option>
+          <option value="dns" ${v.type === "dns" ? "selected" : ""}>DNS</option>
+          <option value="heartbeat" ${v.type === "heartbeat" ? "selected" : ""}>💓 Heartbeat (push)</option>
+        </select>
+      </label>
+
+      <label id="target-label">Destino <span class="muted" id="target-help">${esc(TARGET_HELP[v.type] ?? "")}</span>
+        <input name="target" id="target-input" value="${esc(v.target ?? "")}" placeholder="https://…" />
+      </label>
+
+      <div class="form-row" id="http-fields">
+        <label>Método
+          <select name="http_method">
+            ${["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].map((m) => `<option ${v.http_method === m ? "selected" : ""}>${m}</option>`).join("")}
+          </select>
+        </label>
+        <label>Status mín.<input name="expected_status_min" type="number" min="100" max="599" value="${v.expected_status_min}" /></label>
+        <label>Status máx.<input name="expected_status_max" type="number" min="100" max="599" value="${v.expected_status_max}" /></label>
+      </div>
+
+      <div class="form-row" id="keyword-fields" hidden>
+        <label>Texto esperado<input name="keyword" value="${esc(v.keyword ?? "")}" placeholder="OK, login, sucesso…" /></label>
+        <label class="check-label"><input type="checkbox" name="keyword_negated" ${v.keyword_negated ? "checked" : ""} /> Proibido (alerta se aparecer)</label>
+        <label class="check-label"><input type="checkbox" name="keyword_case_sensitive" ${v.keyword_case_sensitive ? "checked" : ""} /> Case-sensitive</label>
+      </div>
+
+      <div class="form-row" id="tcp-fields" hidden>
+        <label>Porta (opcional, se não estiver no destino)<input name="port" type="number" min="1" max="65535" value="${v.port ?? ""}" placeholder="443" /></label>
+      </div>
+
+      <div class="form-row" id="dns-fields" hidden>
+        <label>Tipo de registro
+          <select name="dns_record_type">
+            ${["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "SRV", "CAA"].map((t) => `<option ${v.dns_record_type === t ? "selected" : ""}>${t}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+
+      <div class="form-row" id="heartbeat-fields" hidden>
+        <label>Período esperado (s)<input name="heartbeat_period_seconds" type="number" min="60" value="${v.heartbeat_period_seconds}" /></label>
+        <label>Tolerância / graça (s)<input name="heartbeat_grace_seconds" type="number" min="0" value="${v.heartbeat_grace_seconds}" /></label>
+      </div>
+
+      <div class="form-row">
+        <label>Intervalo entre checks
+          <select name="interval_seconds">
+            ${[60, 300, 600, 1800, 3600].map((s) => `<option value="${s}" ${Number(v.interval_seconds) === s ? "selected" : ""}>${s === 60 ? "1 minuto" : s === 300 ? "5 minutos" : s === 600 ? "10 minutos" : s === 1800 ? "30 minutos" : "1 hora"}</option>`).join("")}
+          </select>
+        </label>
+        <label>Timeout (s)<input name="timeout_seconds" type="number" min="1" max="30" value="${v.timeout_seconds}" /></label>
+        <label>Alertar após N falhas<input name="failure_threshold" type="number" min="1" max="20" value="${v.failure_threshold}" /></label>
+      </div>
+
+      <label>Projeto (status page)
+        <select name="project_id">
+          ${projects.map((p: any) => `<option value="${p.id}" ${v.project_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+        </select>
+      </label>
+
+      <fieldset class="fieldset">
+        <legend>🔔 Alertas</legend>
+        <label class="check-label"><input type="checkbox" name="alert_enabled" ${v.alert_enabled ? "checked" : ""} /> Ativar alertas de queda/recuperação</label>
+        <label>Email para alertas <span class="muted">(separados por vírgula; requer Email Service configurado)</span>
+          <input name="alert_email" type="text" value="${esc(v.alert_email ?? "")}" placeholder="ops@empresa.com" /></label>
+        <label>Slack — webhook URL ${v.alerts_configured?.slack ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted"> (deixe vazio/edite só se for trocar)</span>
+          <input name="slack_webhook_url" type="password" autocomplete="new-password" placeholder="https://hooks.slack.com/services/…" /></label>
+        <label>Discord — webhook URL ${v.alerts_configured?.discord ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted"> (deixe vazio/edite só se for trocar)</span>
+          <input name="discord_webhook_url" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/…" /></label>
+        <label>Telegram — chat_id ${v.alerts_configured?.telegram ? '<span class="pill pill-up">configurado</span>' : ""}
+          <input name="telegram_chat_id" type="text" value="${esc(v.telegram_chat_id ?? "")}" placeholder="-1001234567890" /></label>
+        <label>Webhook genérico (POST JSON) ${v.alerts_configured?.webhook ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted"> (deixe vazio/edite só se for trocar)</span>
+          <input name="webhook_url" type="url" autocomplete="new-password" placeholder="https://seu-sistema.com/hooks/pingtron" /></label>
+        <p class="muted small">URLs de webhook são segredos: nunca são exibidas de volta pela API. Para remover um canal na edição, limpe o campo e salve com o campo explicitamente vazio via API.</p>
+      </fieldset>
+
+      <div class="alert-error" id="form-error" hidden></div>
+      <button class="btn btn-primary btn-block" type="submit">${isEdit ? "Salvar alterações" : "Criar monitor"}</button>
+    </form>`;
+
+  root.innerHTML = shell(content, isEdit ? "" : "new", me.email);
+  bindShell(root);
+
+  const typeSelect = root.querySelector<HTMLSelectElement>("#type-select")!;
+  const toggleFields = () => {
+    const t = typeSelect.value;
+    const show = (id: string, on: boolean) => {
+      const el = root.querySelector<HTMLElement>(`#${id}`);
+      if (el) el.hidden = !on;
+    };
+    show("http-fields", t === "http" || t === "keyword");
+    show("keyword-fields", t === "keyword");
+    show("tcp-fields", t === "tcp");
+    show("dns-fields", t === "dns");
+    show("heartbeat-fields", t === "heartbeat");
+    const help = root.querySelector<HTMLElement>("#target-help");
+    if (help) help.textContent = TARGET_HELP[t] ?? "";
+    const targetInput = root.querySelector<HTMLInputElement>("#target-input");
+    if (targetInput) targetInput.required = t !== "heartbeat";
+  };
+  typeSelect.addEventListener("change", toggleFields);
+  toggleFields();
+
+  root.querySelector<HTMLFormElement>("#monitor-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const data = new FormData(form);
+    const get = (k: string) => String(data.get(k) ?? "").trim();
+    const int = (k: string, fallback: number) => {
+      const n = Number(get(k));
+      return Number.isFinite(n) && get(k) !== "" ? Math.floor(n) : fallback;
+    };
+
+    const payload: Record<string, unknown> = {
+      name: get("name"),
+      type: get("type"),
+      target: get("target"),
+      interval_seconds: int("interval_seconds", 300),
+      timeout_seconds: int("timeout_seconds", 10),
+      failure_threshold: int("failure_threshold", 1),
+      alert_enabled: form.elements.namedItem("alert_enabled") instanceof HTMLInputElement && (form.elements.namedItem("alert_enabled") as HTMLInputElement).checked,
+      project_id: get("project_id") || undefined,
+    };
+    const type = get("type");
+    if (type === "http" || type === "keyword") {
+      payload.http_method = get("http_method");
+      payload.expected_status_min = int("expected_status_min", 200);
+      payload.expected_status_max = int("expected_status_max", 399);
+    }
+    if (type === "keyword") {
+      payload.keyword = get("keyword");
+      payload.keyword_negated = (form.elements.namedItem("keyword_negated") as HTMLInputElement)?.checked ?? false;
+      payload.keyword_case_sensitive = (form.elements.namedItem("keyword_case_sensitive") as HTMLInputElement)?.checked ?? false;
+    }
+    if (type === "tcp") {
+      const p = get("port");
+      payload.port = p ? Number(p) : null;
+    }
+    if (type === "dns") payload.dns_record_type = get("dns_record_type");
+    if (type === "heartbeat") {
+      payload.heartbeat_period_seconds = int("heartbeat_period_seconds", 300);
+      payload.heartbeat_grace_seconds = int("heartbeat_grace_seconds", 60);
+    }
+    payload.alert_email = get("alert_email") || null;
+    payload.telegram_chat_id = get("telegram_chat_id") || null;
+    // Secrets: only send when filled (blank = keep existing on edit).
+    const slack = get("slack_webhook_url");
+    if (slack) payload.slack_webhook_url = slack;
+    const discord = get("discord_webhook_url");
+    if (discord) payload.discord_webhook_url = discord;
+    const webhook = get("webhook_url");
+    if (webhook) payload.webhook_url = webhook;
+
+    const errBox = root.querySelector<HTMLElement>("#form-error")!;
+    try {
+      const saved = isEdit
+        ? await api(`/monitors/${encodeURIComponent(monitor.id)}`, "PUT", payload)
+        : await api("/monitors", "POST", payload);
+      toast(isEdit ? "Monitor atualizado" : "Monitor criado — primeiro check no próximo minuto");
+      navigate(`/app/monitors/${saved.id}`);
+    } catch (err) {
+      errBox.hidden = false;
+      errBox.textContent = err instanceof Error ? err.message : "Erro ao salvar";
+    }
+  });
+}
+
+export async function renderProjects(root: HTMLElement, me: any): Promise<void> {
+  const projects = await api("/projects").catch(() => []);
+  const origin = window.location.origin;
+
+  const content = `
+    <div class="page-head"><div><h1>Projetos &amp; Status Pages</h1>
+    <p class="muted">Cada projeto é uma status page pública compartilhável.</p></div></div>
+
+    <form id="project-form" class="card form form-row">
+      <label style="flex:1">Novo projeto<input name="name" required maxlength="120" placeholder="Ex.: Site institucional" /></label>
+      <button class="btn btn-primary" type="submit">Criar projeto</button>
+    </form>
+
+    <div class="project-list">
+      ${projects.map((p: any) => `
+      <section class="card" data-project="${p.id}">
+        <div class="monitor-head">
+          <div><strong>${esc(p.name)}</strong><div class="muted small">${esc(p.description ?? "")} · ${p.monitors_count ?? 0} monitores</div></div>
+          <span class="pill ${p.is_public ? "pill-up" : "pill-none"}">${p.is_public ? "Pública" : "Privada"}</span>
+        </div>
+        <div class="copy-row">
+          <code class="copy-box">${esc(`${origin}/status/${p.public_token}`)}</code>
+          <button class="btn btn-ghost btn-sm" data-copy="${esc(`${origin}/status/${p.public_token}`)}" type="button">Copiar</button>
+          <a class="btn btn-ghost btn-sm" href="/status/${esc(p.public_token)}">Abrir</a>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-ghost btn-sm" data-toggle-public="${p.id}" type="button">${p.is_public ? "Tornar privada" : "Tornar pública"}</button>
+          <button class="btn btn-ghost btn-sm" data-rotate="${p.id}" type="button">Rotacionar token</button>
+          <button class="btn btn-danger btn-sm" data-delete-project="${p.id}" type="button">Excluir projeto</button>
+        </div>
+      </section>`).join("")}
+    </div>`;
+
+  root.innerHTML = shell(content, "projects", me.email);
+  bindShell(root);
+
+  root.querySelector<HTMLFormElement>("#project-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ((ev.target as HTMLFormElement).elements.namedItem("name") as HTMLInputElement).value;
+    try {
+      await api("/projects", "POST", { name });
+      toast("Projeto criado");
+      await renderProjects(root, me);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao criar projeto", "err");
+    }
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy ?? "");
+        toast("Link copiado");
+      } catch {
+        toast("Copie manualmente o link exibido", "err");
+      }
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-toggle-public]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.togglePublic!;
+      const project = projects.find((p: any) => p.id === id);
+      await api(`/projects/${encodeURIComponent(id)}/status-page`, "PUT", { is_public: !project?.is_public });
+      toast("Status page atualizada");
+      await renderProjects(root, me);
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-rotate]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Rotacionar o token público invalida links/status embeds antigos. Continuar?")) return;
+      await api(`/projects/${encodeURIComponent(btn.dataset.rotate!)}/status-page/rotate-token`, "POST", {});
+      toast("Token rotacionado");
+      await renderProjects(root, me);
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-delete-project]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Excluir este projeto e todos os monitores dele? Não dá para desfazer.")) return;
+      await api(`/projects/${encodeURIComponent(btn.dataset.deleteProject!)}`, "DELETE");
+      toast("Projeto excluído");
+      await renderProjects(root, me);
+    });
+  });
+}
+
+export async function renderSettings(root: HTMLElement, me: any): Promise<void> {
+  const [usage, windows] = await Promise.all([
+    api("/me/usage").catch(() => null),
+    api("/maintenance").catch(() => []),
+  ]);
+  const projects = await api("/projects").catch(() => []);
+  const monitors = await api("/monitors").catch(() => []);
+
+  const content = `
+    <div class="page-head"><div><h1>Configurações</h1><p class="muted">Conta, API key e manutenção agendada.</p></div></div>
+
+    <section class="card">
+      <h2>Conta</h2>
+      <dl class="dl-grid">
+        <dt>Email</dt><dd class="mono">${esc(me.email)}</dd>
+        <dt>API key</dt><dd class="mono">${esc(me.api_key_prefix ?? "—")}… ${me.has_api_key ? '<span class="pill pill-up">ativa</span>' : ""}</dd>
+        <dt>Uso</dt><dd>${usage ? `${usage.monitors}/${usage.monitors_limit} monitores · ${usage.projects} projetos · ${usage.checks_24h} checks/24h` : "—"}</dd>
+      </dl>
+      <div class="copy-row">
+        <code class="copy-box">Authorization: Bearer ptk_…</code>
+        <button class="btn btn-danger btn-sm" id="rotate-key-btn" type="button">Rotacionar API key</button>
+      </div>
+      <div id="new-key-box" hidden class="api-key-box"></div>
+      <p class="muted small">Use a API key para integrar o Pingtron aos seus sistemas (mesmos endpoints, sem JWT).</p>
+    </section>
+
+    <section class="card">
+      <h2>🛠️ Janelas de manutenção</h2>
+      <p class="muted">Durante a janela, checks do alvo são pulados — sem incidentes nem alertas falsos.</p>
+      <form id="maintenance-form" class="form">
+        <label>Título<input name="title" required maxlength="160" placeholder="Deploy / migração" /></label>
+        <div class="form-row">
+          <label>Projeto
+            <select name="project_id"><option value="">— (usar monitor)</option>${projects.map((p: any) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
+          </label>
+          <label>Monitor
+            <select name="monitor_id"><option value="">— (usar projeto)</option>${monitors.map((m: any) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>Início<input name="starts_at" type="datetime-local" required /></label>
+          <label>Fim<input name="ends_at" type="datetime-local" required /></label>
+        </div>
+        <button class="btn btn-primary" type="submit">Agendar manutenção</button>
+      </form>
+      <div class="maintenance-list">
+        ${(windows as any[]).map((w: any) => `
+          <div class="maintenance-row">
+            <div><strong>${esc(w.title)}</strong><div class="muted small">${fmtDate(w.starts_at)} → ${fmtDate(w.ends_at)}</div></div>
+            <button class="btn btn-danger btn-sm" data-delete-window="${w.id}" type="button">Remover</button>
+          </div>`).join("") || '<p class="muted">Nenhuma janela agendada.</p>'}
+      </div>
+    </section>`;
+
+  root.innerHTML = shell(content, "settings", me.email);
+  bindShell(root);
+
+  root.querySelector("#rotate-key-btn")?.addEventListener("click", async () => {
+    if (!confirm("Rotacionar a API key invalida a chave atual em todas as integrações. Continuar?")) return;
+    try {
+      const data = await api("/me/api-key/rotate", "POST", {});
+      const box = root.querySelector<HTMLElement>("#new-key-box")!;
+      box.hidden = false;
+      box.innerHTML = `<strong>Nova API key (guarde agora):</strong><code>${esc(data.api_key)}</code>`;
+      toast("API key rotacionada");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao rotacionar", "err");
+    }
+  });
+
+  root.querySelector<HTMLFormElement>("#maintenance-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const data = new FormData(form);
+    const get = (k: string) => String(data.get(k) ?? "");
+    try {
+      await api("/maintenance", "POST", {
+        title: get("title"),
+        project_id: get("project_id") || null,
+        monitor_id: get("monitor_id") || null,
+        starts_at: new Date(get("starts_at")).toISOString(),
+        ends_at: new Date(get("ends_at")).toISOString(),
+      });
+      toast("Janela de manutenção agendada");
+      await renderSettings(root, me);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao agendar", "err");
+    }
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-delete-window]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/maintenance/${encodeURIComponent(btn.dataset.deleteWindow!)}`, "DELETE");
+      toast("Janela removida");
+      await renderSettings(root, me);
+    });
+  });
+}
