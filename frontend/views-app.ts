@@ -143,6 +143,10 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
         <button class="btn btn-ghost btn-sm" id="copy-hb" type="button">Copiar</button>
       </div>
       <p class="muted small">Último sinal: ${relativeDate(heartbeat.last_heartbeat_at)} · <button class="linklike" id="test-hb" type="button">simular um ping agora</button></p>
+      <div class="head-actions">
+        <button class="btn btn-danger btn-sm" id="rotate-hb-btn" type="button">Rotacionar token</button>
+        <span class="muted small">Invalida a URL atual na hora — atualize seu job com a nova.</span>
+      </div>
     </section>` : ""}
 
     ${m.type !== "heartbeat" ? `
@@ -243,6 +247,16 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
       toast("URL de heartbeat copiada");
     } catch {
       toast("Copie manualmente a URL exibida", "err");
+    }
+  });
+  root.querySelector("#rotate-hb-btn")?.addEventListener("click", async () => {
+    if (!confirm("Rotacionar o token de heartbeat? A URL atual deixa de funcionar imediatamente — atualize seu job com a nova URL.")) return;
+    try {
+      await api(`/monitors/${encodeURIComponent(id)}/heartbeat/rotate-token`, "POST", {});
+      toast("Token de heartbeat rotacionado — use a nova URL");
+      await renderMonitorDetail(root, me, id);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Falha ao rotacionar token", "err");
     }
   });
   root.querySelector("#test-hb")?.addEventListener("click", async () => {

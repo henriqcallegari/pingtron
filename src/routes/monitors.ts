@@ -572,3 +572,22 @@ export const heartbeatInfo: Handler = async (ctx) => {
     last_heartbeat_at: iso(monitor.last_heartbeat_at),
   });
 };
+
+/** Rotaciona o token de heartbeat (a URL antiga pára de funcionar na hora). */
+export const rotateHeartbeatToken: Handler = async (ctx) => {
+  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  if (monitor.type !== "heartbeat") {
+    throw new HttpError(400, "Rotação de token só vale para monitores heartbeat", "validation");
+  }
+  const token = crypto.randomUUID();
+  await ctx.env.DB.prepare("UPDATE monitors SET heartbeat_token = ?, updated_at = ? WHERE id = ?")
+    .bind(token, nowMs(), monitor.id)
+    .run();
+  const origin = new URL(ctx.request.url).origin;
+  return json({
+    monitor_id: monitor.id,
+    heartbeat_token: token,
+    ping_url: `${origin}/heartbeat/${token}`,
+    warning: "Guarde a nova URL: a anterior foi invalidada.",
+  });
+};
