@@ -180,6 +180,23 @@ export function renderRegister(root: HTMLElement): void {
   });
 }
 
+/** Agrupa os 288 blocos de 5min da API em 72 barras de 20min legíveis
+ *  (precedência: falha no grupo > operacional > sem dados). */
+function timelineBars(values: unknown): string {
+  const vals = Array.isArray(values) ? values.map(String) : [];
+  const GROUP = 4;
+  const startMs = Date.now() - 24 * 60 * 60 * 1000;
+  const labels: Record<string, string> = { up: "operacional", down: "falha registrada", none: "sem dados" };
+  let html = "";
+  for (let i = 0; i < vals.length; i += GROUP) {
+    const chunk = vals.slice(i, i + GROUP);
+    const st = chunk.includes("down") ? "down" : chunk.includes("up") ? "up" : "none";
+    const at = new Date(startMs + i * 5 * 60 * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    html += `<span class="tl tl-${st}" title="${at} — ${labels[st]}"></span>`;
+  }
+  return html;
+}
+
 export async function renderPublicStatus(root: HTMLElement, token: string): Promise<void> {
   root.innerHTML = `<main class="auth-wrap"><p class="muted">Carregando status…</p></main>`;
   try {
@@ -213,9 +230,8 @@ export async function renderPublicStatus(root: HTMLElement, token: string): Prom
               </div>
               <span class="pill ${m.status ? "pill-up" : m.status === false ? "pill-down" : "pill-none"}">${m.status ? "Up" : m.status === false ? "Down" : "Sem dados"}</span>
             </div>
-            <div class="timeline" title="Últimas 24h (blocos de 5min)">${(m.timeline_24h as string[])
-              .map((s) => `<span class="tl tl-${s}"></span>`)
-              .join("")}</div>
+            <div class="timeline" role="img" aria-label="Disponibilidade nas últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
+            <div class="timeline-axis"><span>−24h</span><span>agora</span></div>
             <div class="monitor-meta">
               <span>Uptime 30d: <strong>${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></span>
               <span>SLA mês: <strong>${Number(m.sla ?? m.sla_30d ?? 100).toFixed(2)}%</strong></span>
