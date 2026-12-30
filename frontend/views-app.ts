@@ -39,6 +39,10 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
       <div><h1>Dashboard</h1><p class="muted">${esc(me.email)} · ${usage ? `${usage.monitors}/${usage.monitors_limit} monitores · ${usage.checks_24h ?? 0} checks/24h` : ""}</p></div>
       <a class="btn btn-primary" href="/app/monitors/new">＋ Novo monitor</a>
     </div>
+    <div class="overview-strip ${down ? "is-down" : "is-ok"}">
+      <div class="overview-status"><span class="dot ${down ? "dot-down" : "dot-up"}"></span><strong>${down ? `${down} monitor${down > 1 ? "es" : ""} fora do ar` : monitors.length ? "Todos os monitores operacionais" : "Nenhum monitor cadastrado"}</strong></div>
+      <span class="muted small">Checks automáticos a cada minuto via Cloudflare Cron</span>
+    </div>
     <div class="stat-grid">
       <div class="card stat"><span class="stat-label">Total</span><strong class="stat-value">${monitors.length}</strong></div>
       <div class="card stat"><span class="stat-label">Online</span><strong class="stat-value accent">${up}</strong></div>
@@ -88,6 +92,7 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
             <span>Uptime 30d <strong class="accent">${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></span>
           </div>
           <div class="muted small">Último check: ${relativeDate(m.last_checked_at)}${m.type === "heartbeat" ? ` · último sinal: ${relativeDate(m.last_heartbeat_at)}` : ""}</div>
+          <div class="uptime-track" title="Uptime nos últimos 30 dias: ${Number(m.uptime_30d ?? 0).toFixed(2)}%"><span class="uptime-fill" style="width:${Math.min(100, Math.max(0, Number(m.uptime_30d ?? 0)))}%"></span></div>
           ${m.last_error && m.status === false ? `<div class="danger small">⚠ ${esc(m.last_error)}</div>` : ""}
         </a>`,
             )

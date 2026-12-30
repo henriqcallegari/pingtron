@@ -20,9 +20,10 @@ export function appShell(content: string, active: string, userEmail: string): st
   <div class="layout">
     <aside class="sidebar">
       ${logo(30)}
+      <div class="side-label">Menu</div>
       <nav class="side-nav">
         ${nav("/app", "Dashboard", "dash")}
-        ${nav("/app/monitors/new", "＋ Novo monitor", "new")}
+        ${nav("/app/monitors/new", "Novo monitor", "new")}
         ${nav("/app/projects", "Projetos &amp; Status", "projects")}
         ${nav("/app/settings", "Configurações", "settings")}
       </nav>
@@ -197,7 +198,7 @@ export async function renderPublicStatus(root: HTMLElement, token: string): Prom
       <main class="landing narrow">
         <h1 class="status-title">${esc(data.project.name)}</h1>
         ${data.project.description ? `<p class="muted">${esc(data.project.description)}</p>` : ""}
-        <div class="card status-banner"><span class="pill ${overallClass} pill-lg">${esc(overallLabel)}</span>
+        <div class="card status-banner ${data.status_global === "all_operational" ? "is-ok" : data.status_global === "issues_detected" ? "is-down" : "is-none"}"><span class="pill ${overallClass} pill-lg">${esc(overallLabel)}</span>
           <span class="muted">${data.monitors_online}/${data.total_monitors} online · atualizado ${fmtDate(data.last_update_at)}</span>
         </div>
         <div class="status-list">

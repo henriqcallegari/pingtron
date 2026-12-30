@@ -61,7 +61,7 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
         </select>
       </label>
 
-      <label id="target-label">Destino <span class="muted" id="target-help">${esc(TARGET_HELP[v.type] ?? "")}</span>
+      <label id="target-label"><span class="label-head">Destino <span class="muted" id="target-help">${esc(TARGET_HELP[v.type] ?? "")}</span></span>
         <input name="target" id="target-input" value="${esc(v.target ?? "")}" placeholder="https://…" />
       </label>
 
@@ -117,15 +117,15 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       <fieldset class="fieldset">
         <legend>🔔 Alertas</legend>
         <label class="check-label"><input type="checkbox" name="alert_enabled" ${v.alert_enabled ? "checked" : ""} /> Ativar alertas de queda/recuperação</label>
-        <label>Email para alertas <span class="muted">(separados por vírgula; requer Email Service configurado)</span>
+        <label><span class="label-head">Email para alertas <span class="muted">(separados por vírgula; requer Email Service configurado)</span></span>
           <input name="alert_email" type="text" value="${esc(v.alert_email ?? "")}" placeholder="ops@empresa.com" /></label>
-        <label>Slack — webhook URL ${v.alerts_configured?.slack ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted"> (deixe vazio/edite só se for trocar)</span>
+        <label><span class="label-head">Slack — webhook URL ${v.alerts_configured?.slack ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted">(deixe vazio/edite só se for trocar)</span></span>
           <input name="slack_webhook_url" type="password" autocomplete="new-password" placeholder="https://hooks.slack.com/services/…" /></label>
-        <label>Discord — webhook URL ${v.alerts_configured?.discord ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted"> (deixe vazio/edite só se for trocar)</span>
+        <label><span class="label-head">Discord — webhook URL ${v.alerts_configured?.discord ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted">(deixe vazio/edite só se for trocar)</span></span>
           <input name="discord_webhook_url" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/…" /></label>
-        <label>Telegram — chat_id ${v.alerts_configured?.telegram ? '<span class="pill pill-up">configurado</span>' : ""}
+        <label><span class="label-head">Telegram — chat_id ${v.alerts_configured?.telegram ? '<span class="pill pill-up">configurado</span>' : ""}</span>
           <input name="telegram_chat_id" type="text" value="${esc(v.telegram_chat_id ?? "")}" placeholder="-1001234567890" /></label>
-        <label>Webhook genérico (POST JSON) ${v.alerts_configured?.webhook ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted"> (deixe vazio/edite só se for trocar)</span>
+        <label><span class="label-head">Webhook genérico (POST JSON) ${v.alerts_configured?.webhook ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted">(deixe vazio/edite só se for trocar)</span></span>
           <input name="webhook_url" type="url" autocomplete="new-password" placeholder="https://seu-sistema.com/hooks/pingtron" /></label>
         <p class="muted small">URLs de webhook são segredos: nunca são exibidas de volta pela API. Para remover um canal na edição, limpe o campo e salve com o campo explicitamente vazio via API.</p>
       </fieldset>
