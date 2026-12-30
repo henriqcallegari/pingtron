@@ -79,6 +79,10 @@ describe("parseHeadersInput (payload da API)", () => {
 
   it("rejects illegal header names on write", () => {
     expect(() => parseHeadersInput({ "Bad Header": "x" })).toThrow(/inválido/);
+    expect(() => parseHeadersInput({ "Bad\tHeader": "x" })).toThrow(/inválido/);
+    expect(() => parseHeadersInput({ "Bad:Header": "x" })).toThrow(/inválido/);
+    expect(() => parseHeadersInput({ "": "x" })).toThrow(/vazio/);
+    expect(parseHeadersInput({ "X-Custom_Header~1": "ok" })).toEqual({ "X-Custom_Header~1": "ok" });
   });
 });
 
