@@ -1,4 +1,5 @@
 import type { MonitorRow } from "./db";
+import { parseHeadersLenient } from "./headers";
 
 export interface CheckResult {
   ok: boolean;
@@ -107,20 +108,10 @@ async function readBodyCapped(response: Response): Promise<string> {
   return new TextDecoder().decode(merged);
 }
 
+/** Headers do monitor (validados na escrita); o parse leniente aqui só
+ *  protege checks antigos contra valores inválidos já gravados. */
 function parseHeadersJson(raw: string): Record<string, string> {
-  try {
-    const parsed = JSON.parse(raw || "{}") as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof v === "string") out[k] = v;
-      }
-      return out;
-    }
-  } catch {
-    /* ignore invalid header JSON */
-  }
-  return {};
+  return parseHeadersLenient(raw);
 }
 
 export async function checkHttp(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {

@@ -1,5 +1,9 @@
 import { api, esc, fmtDate, logout } from "./api";
+import { formatHeaderLines, parseHeaderLines } from "../src/headers";
 import { appShell as shell, navigate, toast } from "./views-public";
+
+/** Métodos que enviam corpo; GET/HEAD ignoram o body no check (checks.ts). */
+const BODY_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function bindShell(root: HTMLElement): void {
   root.querySelector("#logout-btn")?.addEventListener("click", async () => {
@@ -26,6 +30,8 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     interval_seconds: 300,
     timeout_seconds: 10,
     http_method: "GET",
+    headers_json: "{}",
+    body_text: "",
     expected_status_min: 200,
     expected_status_max: 399,
     keyword: "",
@@ -67,12 +73,22 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
 
       <div class="form-row" id="http-fields">
         <label>Método
-          <select name="http_method">
+          <select name="http_method" id="method-select">
             ${["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].map((m) => `<option ${v.http_method === m ? "selected" : ""}>${m}</option>`).join("")}
           </select>
         </label>
         <label>Status mín.<input name="expected_status_min" type="number" min="100" max="599" value="${v.expected_status_min}" /></label>
         <label>Status máx.<input name="expected_status_max" type="number" min="100" max="599" value="${v.expected_status_max}" /></label>
+      </div>
+
+      <div id="headers-fields">
+        <label><span class="label-head">Headers da requisição <span class="muted">(um por linha: Nome: Valor — ex.: Authorization, X-Api-Key)</span></span>
+          <textarea name="request_headers" id="headers-input" rows="3" spellcheck="false" placeholder="Authorization: Bearer seu-token&#10;X-Api-Key: sua-chave"></textarea>
+        </label>
+        <div class="alert-error" id="headers-error" hidden></div>
+        <label id="body-field-wrap"><span class="label-head">Body da requisição <span class="muted" id="body-help"></span></span>
+          <textarea name="body_text" id="body-input" rows="4" maxlength="8000" spellcheck="false" placeholder='{"ping":true}'></textarea>
+        </label>
       </div>
 
       <div class="form-row" id="keyword-fields" hidden>
@@ -137,7 +153,28 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
   root.innerHTML = shell(content, isEdit ? "" : "new", me.email);
   bindShell(root);
 
+  // Headers salvos (JSON no banco) viram linhas "Nome: Valor" para edição.
+  const headersInput = root.querySelector<HTMLTextAreaElement>("#headers-input")!;
+  const headersError = root.querySelector<HTMLElement>("#headers-error")!;
+  try {
+    const savedHeaders: unknown = JSON.parse(v.headers_json || "{}");
+    if (savedHeaders && typeof savedHeaders === "object" && !Array.isArray(savedHeaders)) {
+      headersInput.value = formatHeaderLines(
+        Object.fromEntries(
+          Object.entries(savedHeaders as Record<string, unknown>).filter(
+            ([, val]) => typeof val === "string",
+          ) as Array<[string, string]>,
+        ),
+      );
+    }
+  } catch {
+    /* headers salvos ilegíveis: campo começa vazio */
+  }
+  const bodyInput = root.querySelector<HTMLTextAreaElement>("#body-input")!;
+  bodyInput.value = v.body_text ?? "";
+
   const typeSelect = root.querySelector<HTMLSelectElement>("#type-select")!;
+  const methodSelect = root.querySelector<HTMLSelectElement>("#method-select")!;
   const toggleFields = () => {
     const t = typeSelect.value;
     const show = (id: string, on: boolean) => {
@@ -145,6 +182,7 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       if (el) el.hidden = !on;
     };
     show("http-fields", t === "http" || t === "keyword");
+    show("headers-fields", t === "http" || t === "keyword");
     show("keyword-fields", t === "keyword");
     show("tcp-fields", t === "tcp");
     show("dns-fields", t === "dns");
@@ -153,9 +191,30 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     if (help) help.textContent = TARGET_HELP[t] ?? "";
     const targetInput = root.querySelector<HTMLInputElement>("#target-input");
     if (targetInput) targetInput.required = t !== "heartbeat";
+    updateBodyField();
+  };
+  const updateBodyField = () => {
+    const withBody = BODY_METHODS.has((methodSelect.value || "GET").toUpperCase());
+    const wrap = root.querySelector<HTMLElement>("#body-field-wrap");
+    const bodyHelp = root.querySelector<HTMLElement>("#body-help");
+    if (wrap) wrap.hidden = !withBody;
+    if (bodyHelp) bodyHelp.textContent = withBody ? "" : "";
   };
   typeSelect.addEventListener("change", toggleFields);
+  methodSelect.addEventListener("change", updateBodyField);
   toggleFields();
+
+  // Validação ao vivo das linhas de header (mesma regra do backend).
+  headersInput.addEventListener("input", () => {
+    try {
+      parseHeaderLines(headersInput.value);
+      headersError.hidden = true;
+      headersError.textContent = "";
+    } catch (err) {
+      headersError.hidden = false;
+      headersError.textContent = err instanceof Error ? err.message : "Header inválido";
+    }
+  });
 
   root.querySelector<HTMLFormElement>("#monitor-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -178,10 +237,23 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       project_id: get("project_id") || undefined,
     };
     const type = get("type");
+    const errBox = root.querySelector<HTMLElement>("#form-error")!;
     if (type === "http" || type === "keyword") {
       payload.http_method = get("http_method");
       payload.expected_status_min = int("expected_status_min", 200);
       payload.expected_status_max = int("expected_status_max", 399);
+      // Linhas "Nome: Valor" -> objeto JSON (validado aqui e no servidor).
+      try {
+        payload.headers_json = parseHeaderLines(headersInput.value);
+      } catch (err) {
+        errBox.hidden = false;
+        errBox.textContent = err instanceof Error ? err.message : "Headers inválidos";
+        return;
+      }
+      // Body só vale para métodos com corpo; GET/HEAD: limpa para não acumular lixo.
+      payload.body_text = BODY_METHODS.has((payload.http_method as string).toUpperCase())
+        ? bodyInput.value || null
+        : null;
     }
     if (type === "keyword") {
       payload.keyword = get("keyword");
@@ -207,7 +279,6 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     const webhook = get("webhook_url");
     if (webhook) payload.webhook_url = webhook;
 
-    const errBox = root.querySelector<HTMLElement>("#form-error")!;
     try {
       const saved = isEdit
         ? await api(`/monitors/${encodeURIComponent(monitor.id)}`, "PUT", payload)

@@ -1,4 +1,5 @@
 import { HttpError, maxMonitors, type Env } from "../env";
+import { parseHeadersInput } from "../headers";
 import { getOwnedMonitor, getOwnedProject } from "../owned";
 import { incidentOut, iso, monitorOut, newId, nowMs, type CheckRow, type MonitorRow, type MonitorType } from "../db";
 import { runCheck } from "../checks";
@@ -29,18 +30,15 @@ async function withStats(env: Env, monitor: MonitorRow): Promise<Record<string, 
   });
 }
 
-function parseHeaders(raw: unknown, key: string): string {
-  if (raw === undefined || raw === null) return "{}";
-  if (typeof raw === "string") {
-    try {
-      JSON.parse(raw || "{}");
-    } catch {
-      throw new HttpError(400, `Campo '${key}' deve ser JSON válido`, "validation");
-    }
-    return raw || "{}";
+function parseHeadersField(
+  raw: unknown,
+  context: "header" | "webhook header",
+): string {
+  try {
+    return JSON.stringify(parseHeadersInput(raw));
+  } catch (err) {
+    throw new HttpError(400, err instanceof Error ? err.message : "Headers inválidos", "validation");
   }
-  if (typeof raw === "object") return JSON.stringify(raw);
-  throw new HttpError(400, `Campo '${key}' deve ser objeto ou JSON`, "validation");
 }
 
 interface MonitorInput {
@@ -130,7 +128,10 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     interval_seconds: interval,
     timeout_seconds: timeout,
     http_method: method,
-    headers_json: parseHeaders(has("headers_json") ?? has("headers") ? (body.headers_json ?? body.headers) : undefined, "headers_json"),
+    headers_json: parseHeadersField(
+      has("headers_json") ?? has("headers") ? (body.headers_json ?? body.headers) : undefined,
+      "header",
+    ),
     body_text: has("body_text") ? optString(body, "body_text", 8000) : (existing?.body_text ?? null),
     expected_status_min: min,
     expected_status_max: max,
@@ -148,7 +149,7 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     discord_webhook_url: webhook("discord_webhook_url", existing?.discord_webhook_url ?? null),
     telegram_chat_id: webhook("telegram_chat_id", existing?.telegram_chat_id ?? null),
     webhook_url: webhook("webhook_url", existing?.webhook_url ?? null),
-    webhook_headers_json: parseHeaders(body.webhook_headers_json, "webhook_headers_json"),
+    webhook_headers_json: parseHeadersField(body.webhook_headers_json, "webhook header"),
   };
 }
 
