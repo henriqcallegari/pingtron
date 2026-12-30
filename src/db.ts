@@ -6,6 +6,7 @@ export interface UserRow {
   password_hash: string;
   api_key_hash: string | null;
   api_key_prefix: string | null;
+  token_version: number;
   created_at: number;
 }
 

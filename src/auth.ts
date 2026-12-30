@@ -200,6 +200,16 @@ export async function consumePasswordReset(env: Env, rawToken: string): Promise<
   return row.user_id;
 }
 
+/** Invalida access tokens já emitidos (incrementa token_version). */
+export async function bumpTokenVersion(env: Env, userId: string): Promise<number> {
+  const row = await env.DB.prepare("SELECT token_version FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ token_version: number | null }>();
+  const next = Number(row?.token_version ?? 0) + 1;
+  await env.DB.prepare("UPDATE users SET token_version = ? WHERE id = ?").bind(next, userId).run();
+  return next;
+}
+
 /** Revoga todas as sessões (refresh tokens) do usuário. */
 export async function revokeAllRefreshTokens(env: Env, userId: string): Promise<void> {
   await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
@@ -231,6 +241,15 @@ export async function authenticate(ctx: Ctx): Promise<string> {
   const payload = await verifyJwt(token, jwtSecret(ctx.env));
   const sub = payload?.sub;
   if (!payload || typeof sub !== "string") throw new HttpError(401, "Token inválido ou expirado", "unauthenticated");
+  // Tokens emitidos antes de uma troca/reset de senha têm token_version menor.
+  const user = await ctx.env.DB.prepare("SELECT token_version FROM users WHERE id = ?")
+    .bind(sub)
+    .first<{ token_version: number | null }>();
+  if (!user) throw new HttpError(401, "Token inválido ou expirado", "unauthenticated");
+  const payloadVersion = typeof payload.tv === "number" ? payload.tv : 0;
+  if (payloadVersion !== Number(user.token_version ?? 0)) {
+    throw new HttpError(401, "Sessão encerrada. Entre novamente.", "unauthenticated");
+  }
   return sub;
 }
 

@@ -1,13 +1,14 @@
 import { HttpError, jwtSecret, maxMonitors } from "../env";
-import { ACCESS_TTL_SECONDS, consumePasswordReset, generateApiKey, hashPassword, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumePasswordReset, generateApiKey, hashPassword, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
 import { newId, nowMs } from "../db";
 import { json, obj, optString, reqString, type Ctx, type Handler } from "../http";
 import { sendTransactionalEmail } from "../mail";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function issueSession(ctx: Ctx, userId: string) {
-  const access = await signJwt({ sub: userId }, jwtSecret(ctx.env), ACCESS_TTL_SECONDS);
+async function issueSession(ctx: Ctx, userId: string, tokenVersion?: number) {
+  const tv = tokenVersion ?? (await ctx.env.DB.prepare("SELECT token_version FROM users WHERE id = ?").bind(userId).first<{ token_version: number | null }>())?.token_version ?? 0;
+  const access = await signJwt({ sub: userId, tv: Number(tv) }, jwtSecret(ctx.env), ACCESS_TTL_SECONDS);
   const refresh = await issueRefreshToken(ctx.env, userId);
   return {
     access,
@@ -69,7 +70,8 @@ export const refresh: Handler = async (ctx) => {
   if (!raw) throw new HttpError(401, "Refresh token ausente", "unauthenticated");
 
   const { userId, raw: newRaw } = await rotateRefreshToken(ctx.env, raw);
-  const access = await signJwt({ sub: userId }, jwtSecret(ctx.env), ACCESS_TTL_SECONDS);
+  const tvRow = await ctx.env.DB.prepare("SELECT token_version FROM users WHERE id = ?").bind(userId).first<{ token_version: number | null }>();
+  const access = await signJwt({ sub: userId, tv: Number(tvRow?.token_version ?? 0) }, jwtSecret(ctx.env), ACCESS_TTL_SECONDS);
   return json({ access_token: access }, 200, {
     "Set-Cookie": refreshCookieHeader(ctx.env, ctx.request, newRaw, Math.floor(REFRESH_TTL_MS / 1000)),
   });
@@ -126,6 +128,7 @@ export const changePassword: Handler = async (ctx) => {
   await ctx.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
     .bind(await hashPassword(next, ctx.env), user.id)
     .run();
+  await bumpTokenVersion(ctx.env, user.id);
   await revokeAllRefreshTokens(ctx.env, user.id);
   await ctx.env.DB.prepare("UPDATE users SET api_key_hash = NULL, api_key_prefix = NULL WHERE id = ?")
     .bind(user.id)
@@ -173,6 +176,7 @@ export const resetPassword: Handler = async (ctx) => {
   await ctx.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
     .bind(await hashPassword(next, ctx.env), userId)
     .run();
+  await bumpTokenVersion(ctx.env, userId);
   await revokeAllRefreshTokens(ctx.env, userId);
   await ctx.env.DB.prepare("UPDATE users SET api_key_hash = NULL, api_key_prefix = NULL WHERE id = ?")
     .bind(userId)
