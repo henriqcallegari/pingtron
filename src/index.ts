@@ -131,7 +131,8 @@ async function dispatch(request: Request, env: Env, ctx: ExecutionContext): Prom
     route.keys.forEach((k, i) => {
       params[k] = decodeURIComponent(match[i + 1] ?? "");
     });
-    const body = request.method === "GET" || request.method === "DELETE" ? {} : await readJson(request);
+    // DELETE /me carries the current password in its JSON body.
+    const body = request.method === "GET" ? {} : await readJson(request);
     const c: Ctx = { env, request, params, userId: null, body };
     if (route.auth) c.userId = await authenticate(c);
     return route.handler(c);
