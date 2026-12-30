@@ -286,30 +286,60 @@ function expiryResult(kind: "domínio" | "certificado SSL", expiryMs: number, th
   return { ok: true, responseTimeMs: ms, statusCode: null, error: null };
 }
 
+/** Bootstraps RDAP por TLD; seguido de fallback para o servidor autoritativo. */
+const RDAP_TLD_SERVERS: Record<string, string> = {
+  com: "https://rdap.verisign.com/com/v1/",
+  net: "https://rdap.verisign.com/net/v1/",
+  org: "https://rdap.publicinterestregistry.org/rdap/",
+  io: "https://rdap.identity.digital/domain/",
+  co: "https://rdap.nic.co/",
+  xyz: "https://rdap.centralnic.com/xyz/",
+  app: "https://rdap.google.com/rdap/",
+  dev: "https://rdap.google.com/rdap/",
+  br: "https://rdap.registro.br/domain/",
+};
+
 export async function checkDomainExpiry(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
   const fetchFn = opts.fetchFn ?? fetch;
   const domain = domainOf(monitor.target);
   if (!domain) return fail("Domínio inválido para expiry (ex.: exemplo.com.br)");
   if (!opts.allowPrivate && isPrivateHost(domain)) return fail("Destino bloqueado por segurança (SSRF)");
   const threshold = Math.max(0, Math.floor(monitor.expiry_threshold_days ?? 30));
+  const tld = domain.split(".").pop() ?? "";
+  const candidates = [
+    RDAP_TLD_SERVERS[tld] ? `${RDAP_TLD_SERVERS[tld]}domain/${encodeURIComponent(domain)}` : null,
+    `https://rdap.org/domain/${encodeURIComponent(domain)}`,
+  ].filter((u): u is string => Boolean(u));
   const start = performance.now();
-  try {
-    const response = await timedFetch(
-      fetchFn,
-      `https://rdap.org/domain/${encodeURIComponent(domain)}`,
-      { headers: { Accept: "application/rdap+json, application/json" } },
-      Math.max(1, monitor.timeout_seconds) * 1000,
-    );
-    const ms = Math.round(performance.now() - start);
-    if (response.status === 404) return fail(`Domínio não encontrado no RDAP: ${domain}`, ms, 404);
-    if (!response.ok) return fail(`RDAP respondeu HTTP ${response.status}`, ms, response.status);
-    const expiry = parseRdapExpiry(await response.json());
-    if (expiry === null) return fail(`RDAP sem data de expiração para ${domain}`, ms, response.status);
-    return expiryResult("domínio", expiry, threshold, ms);
-  } catch (err) {
-    const ms = Math.round(performance.now() - start);
-    return fail(`Falha na consulta RDAP: ${err instanceof Error ? err.message : String(err)}`, ms);
+  let lastStatus: number | null = null;
+  let lastError = "RDAP indisponível";
+  for (const url of candidates) {
+    try {
+      const response = await timedFetch(
+        fetchFn,
+        url,
+        { headers: { Accept: "application/rdap+json, application/json" } },
+        Math.max(1, monitor.timeout_seconds) * 1000,
+      );
+      const ms = Math.round(performance.now() - start);
+      if (response.status === 404) return fail(`Domínio não encontrado no RDAP: ${domain}`, ms, 404);
+      if (!response.ok) {
+        lastStatus = response.status;
+        lastError = `RDAP respondeu HTTP ${response.status}`;
+        continue;
+      }
+      const expiry = parseRdapExpiry(await response.json());
+      if (expiry === null) {
+        lastStatus = response.status;
+        lastError = `RDAP sem data de expiração para ${domain}`;
+        continue;
+      }
+      return expiryResult("domínio", expiry, threshold, ms);
+    } catch (err) {
+      lastError = `Falha na consulta RDAP: ${err instanceof Error ? err.message : String(err)}`;
+    }
   }
+  return fail(lastError, Math.round(performance.now() - start), lastStatus);
 }
 
 export async function checkSslExpiry(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
