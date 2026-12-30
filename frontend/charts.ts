@@ -24,10 +24,10 @@ export function drawResponseChart(
   const values = points.map((p) => p.response_time_ms ?? 0);
   const maxVal = Math.max(100, ...values) * 1.15;
 
-  // Grid
-  g.strokeStyle = "rgba(148,163,184,0.10)";
+  // Grid — mesma paleta do SOC: grade #1F2937, rótulos #94A3B8
+  g.strokeStyle = "#1F2937";
   g.setLineDash([4, 5]);
-  g.fillStyle = "rgba(139,154,180,0.85)";
+  g.fillStyle = "#94A3B8";
   g.font = "11px system-ui, sans-serif";
   g.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
@@ -42,7 +42,7 @@ export function drawResponseChart(
   g.setLineDash([]);
 
   if (points.length < 2) {
-    g.fillStyle = "rgba(139,154,180,0.9)";
+    g.fillStyle = "#94A3B8";
     g.fillText("Sem dados suficientes ainda — aguarde os checks.", padL + 8, padT + 22);
     return;
   }
@@ -58,8 +58,8 @@ export function drawResponseChart(
   g.lineTo(x(0), padT + plotH);
   g.closePath();
   const grad = g.createLinearGradient(0, padT, 0, padT + plotH);
-  grad.addColorStop(0, "rgba(52,211,153,0.24)");
-  grad.addColorStop(1, "rgba(52,211,153,0.01)");
+  grad.addColorStop(0, "rgba(56,189,248,0.20)");
+  grad.addColorStop(1, "rgba(56,189,248,0.01)");
   g.fillStyle = grad;
   g.fill();
 
@@ -71,13 +71,10 @@ export function drawResponseChart(
     g.beginPath();
     g.moveTo(x(i - 1), y(values[i - 1] ?? 0));
     g.lineTo(x(i), y(values[i] ?? 0));
-    g.strokeStyle = p.status ? "#34d399" : "#fb7185";
+    g.strokeStyle = p.status ? "#10B981" : "#EF4444";
     g.lineWidth = 2;
-    g.shadowColor = p.status ? "rgba(52,211,153,0.45)" : "rgba(251,113,133,0.5)";
-    g.shadowBlur = 8;
     g.stroke();
   }
-  g.shadowBlur = 0;
 
   // Failure markers
   for (let i = 0; i < points.length; i++) {
@@ -85,17 +82,17 @@ export function drawResponseChart(
     if (p.status) continue;
     g.beginPath();
     g.arc(x(i), y(values[i] ?? 0), 3.5, 0, Math.PI * 2);
-    g.fillStyle = "#fb7185";
+    g.fillStyle = "#EF4444";
     g.fill();
     g.beginPath();
     g.arc(x(i), y(values[i] ?? 0), 6.5, 0, Math.PI * 2);
-    g.strokeStyle = "rgba(251,113,133,0.35)";
+    g.strokeStyle = "rgba(239,68,68,0.35)";
     g.lineWidth = 1.5;
     g.stroke();
   }
 
   // X labels: first / middle / last
-  g.fillStyle = "rgba(139,154,180,0.9)";
+  g.fillStyle = "#94A3B8";
   const fmt = (iso: string) =>
     new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   g.fillText(fmt(points[0]!.checked_at), padL, height - 6);

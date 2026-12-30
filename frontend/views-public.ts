@@ -1,7 +1,7 @@
 import { api, esc, fmtDate, setAccessToken } from "./api";
 
 export function logo(size = 34): string {
-  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="pt-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs><rect x="2" y="2" width="32" height="32" rx="10" fill="#0d1f1c" stroke="#34d399" stroke-opacity="0.38"/><path d="M6 18h5.5l2.4-6.5 3.6 13 2.6-6.5H30" stroke="url(#pt-logo-grad)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Pingtron</strong></span>`;
+  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="pt-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#3B82F6"/></linearGradient></defs><rect x="2" y="2" width="32" height="32" rx="8" fill="#0B1120" stroke="#38BDF8" stroke-opacity="0.45"/><path d="M6 18h5.5l2.4-6.5 3.6 13 2.6-6.5H30" stroke="url(#pt-logo-grad)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Pingtron</strong></span>`;
 }
 
 const NAV_ICONS: Record<string, string> = {

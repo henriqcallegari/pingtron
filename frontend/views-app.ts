@@ -44,11 +44,11 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
       <span class="muted small">Checks automáticos a cada minuto via Cloudflare Cron</span>
     </div>
     <div class="stat-grid">
-      <div class="card stat"><span class="stat-label">Total</span><strong class="stat-value">${monitors.length}</strong></div>
-      <div class="card stat"><span class="stat-label">Online</span><strong class="stat-value accent">${up}</strong></div>
-      <div class="card stat"><span class="stat-label">Offline</span><strong class="stat-value ${down ? "danger" : ""}">${down}</strong></div>
-      <div class="card stat"><span class="stat-label">Pausados</span><strong class="stat-value muted-v">${paused}</strong></div>
-      <div class="card stat"><span class="stat-label">Incidentes abertos</span><strong class="stat-value ${usage?.open_incidents ? "danger" : ""}">${usage?.open_incidents ?? 0}</strong></div>
+      <div class="card stat"><span class="stat-label">Total de monitores</span><strong class="stat-value">${monitors.length}</strong></div>
+      <div class="card stat green"><span class="stat-label">Online</span><strong class="stat-value">${up}</strong></div>
+      <div class="card stat red"><span class="stat-label">Offline</span><strong class="stat-value">${down}</strong></div>
+      <div class="card stat blue"><span class="stat-label">Pausados</span><strong class="stat-value">${paused}</strong></div>
+      <div class="card stat amber"><span class="stat-label">Incidentes abertos</span><strong class="stat-value">${usage?.open_incidents ?? 0}</strong></div>
     </div>
     <div class="toolbar">
       <input id="filter-input" type="search" placeholder="Filtrar por nome ou destino…" />
@@ -127,10 +127,10 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
     </div>
 
     <div class="stat-grid">
-      <div class="card stat"><span class="stat-label">Uptime 30d</span><strong class="stat-value accent">${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></div>
+      <div class="card stat green"><span class="stat-label">Uptime 30d</span><strong class="stat-value">${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></div>
       <div class="card stat"><span class="stat-label">Resp. média</span><strong class="stat-value">${stats?.avg_response_time_ms ?? m.last_response_time_ms ?? 0}ms</strong></div>
-      <div class="card stat"><span class="stat-label">Último check</span><strong class="stat-value small-v">${relativeDate(m.last_checked_at)}</strong></div>
-      <div class="card stat"><span class="stat-label">Incidentes (30d)</span><strong class="stat-value">${stats?.total_incidents ?? 0}</strong><span class="muted small">downtime ${Math.round((stats?.downtime_seconds ?? 0) / 60)} min</span></div>
+      <div class="card stat blue"><span class="stat-label">Último check</span><strong class="stat-value small-v">${relativeDate(m.last_checked_at)}</strong></div>
+      <div class="card stat amber"><span class="stat-label">Incidentes (30d)</span><strong class="stat-value">${stats?.total_incidents ?? 0}</strong><span class="muted small">downtime ${Math.round((stats?.downtime_seconds ?? 0) / 60)} min</span></div>
     </div>
 
     ${m.type === "heartbeat" && heartbeat ? `
