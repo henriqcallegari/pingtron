@@ -1,7 +1,21 @@
 import type { Env } from "./env";
 import type { MonitorRow } from "./db";
+import { parseHeadersLenient } from "./headers";
 
 export type AlertEvent = "down" | "recovered";
+export type AlertChannel = "slack" | "discord" | "telegram" | "webhook" | "email";
+
+/** Máx. tentativas por entrega (1 inicial + retries agendados no cron). */
+export const MAX_ALERT_ATTEMPTS = 5;
+/** Atraso entre tentativas (ms): 1min, 5min, 15min, 30min, 1h. */
+export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
+
+/** Próximo retry após a tentativa `attemptsMade` (1-based) falhar; null = esgotou. */
+export function nextRetryAt(attemptsMade: number, now: number): number | null {
+  if (attemptsMade >= MAX_ALERT_ATTEMPTS) return null;
+  const delay = RETRY_DELAYS_MS[Math.min(attemptsMade - 1, RETRY_DELAYS_MS.length - 1)] ?? 60_000;
+  return now + delay;
+}
 
 function fmtDate(ms: number): string {
   return new Date(ms).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
@@ -24,41 +38,47 @@ export function buildMessage(monitor: MonitorRow, event: AlertEvent, atMs: numbe
   return `✅ ${monitor.name} voltou ao ar!\nTipo: ${monitor.type}\nDestino: ${target}\nHora: ${fmtDate(atMs)}${downtimeSeconds ? `\nDowntime: ${fmtDuration(downtimeSeconds)}` : ""}`;
 }
 
-async function postJson(url: string, payload: unknown, headers: Record<string, string> = {}): Promise<boolean> {
+export interface DeliveryResult {
+  ok: boolean;
+  error: string | null;
+}
+
+export interface SendDeps {
+  fetchFn?: typeof fetch;
+  sendEmailFn?: (env: Env, monitor: MonitorRow, message: string) => Promise<DeliveryResult>;
+}
+
+async function postJson(
+  url: string,
+  payload: unknown,
+  headers: Record<string, string> = {},
+  fetchFn: typeof fetch = fetch,
+): Promise<DeliveryResult> {
   try {
-    const res = await fetch(url, {
+    const res = await fetchFn(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) console.error(`alert webhook HTTP ${res.status} for ${new URL(url).hostname}`);
-    return res.ok;
+    if (!res.ok) {
+      console.error(`alert webhook HTTP ${res.status} for ${new URL(url).hostname}`);
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
+    return { ok: true, error: null };
   } catch (err) {
     console.error("alert webhook failed", err);
-    return false;
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
 function parseHeaders(raw: string): Record<string, string> {
-  try {
-    const parsed = JSON.parse(raw || "{}") as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof v === "string") out[k] = v;
-      }
-      return out;
-    }
-  } catch {
-    /* ignore */
-  }
-  return {};
+  return parseHeadersLenient(raw);
 }
 
-async function sendEmail(env: Env, monitor: MonitorRow, message: string): Promise<void> {
-  if (!env.EMAIL || !monitor.alert_email) return;
+async function sendEmail(env: Env, monitor: MonitorRow, message: string): Promise<DeliveryResult> {
+  if (!env.EMAIL || !monitor.alert_email) return { ok: false, error: "email não configurado (binding send_email ausente)" };
   const recipients = monitor.alert_email.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
-  if (recipients.length === 0) return;
+  if (recipients.length === 0) return { ok: false, error: "sem destinatários" };
   try {
     const mod = (await import(/* @vite-ignore */ "cloudflare:email")) as unknown as {
       EmailMessage: new (from: string, to: string, raw: string) => unknown;
@@ -76,47 +96,194 @@ async function sendEmail(env: Env, monitor: MonitorRow, message: string): Promis
       ].join("\r\n");
       await env.EMAIL.send(new mod.EmailMessage(from, to, raw));
     }
+    return { ok: true, error: null };
   } catch (err) {
     // Email is best-effort: binding/domain may not be configured yet.
     console.error("email alert skipped/failed (configure send_email binding)", err);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
-/** Sends an alert through every channel configured on the monitor. Never throws. */
-export async function notify(env: Env, monitor: MonitorRow, event: AlertEvent, atMs: number, downtimeSeconds?: number): Promise<void> {
-  if (monitor.alert_enabled !== 1) return;
-  const message = buildMessage(monitor, event, atMs, downtimeSeconds);
-  const jobs: Promise<unknown>[] = [];
+/** Payload gravado na fila (sem segredos: URLs/credenciais vêm do monitor atual no retry). */
+export interface QueuedDelivery {
+  channel: AlertChannel;
+  payload: Record<string, unknown>;
+}
 
-  if (monitor.slack_webhook_url) jobs.push(postJson(monitor.slack_webhook_url, { text: message }));
-  if (monitor.discord_webhook_url) jobs.push(postJson(monitor.discord_webhook_url, { content: message }));
-
+function channelPayloads(
+  env: Env,
+  monitor: MonitorRow,
+  event: AlertEvent,
+  message: string,
+  atMs: number,
+  downtimeSeconds?: number,
+): QueuedDelivery[] {
+  const out: QueuedDelivery[] = [];
+  if (monitor.slack_webhook_url) out.push({ channel: "slack", payload: { text: message } });
+  if (monitor.discord_webhook_url) out.push({ channel: "discord", payload: { content: message } });
   if (monitor.telegram_chat_id && env.TELEGRAM_BOT_TOKEN) {
-    jobs.push(
-      postJson(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-        chat_id: monitor.telegram_chat_id,
-        text: message,
-      }),
-    );
+    out.push({ channel: "telegram", payload: { chat_id: monitor.telegram_chat_id, text: message } });
   }
-
   if (monitor.webhook_url) {
-    jobs.push(
-      postJson(
-        monitor.webhook_url,
-        {
-          event: event === "down" ? "monitor.down" : "monitor.recovered",
-          monitor: { id: monitor.id, name: monitor.name, type: monitor.type, target: monitor.target, url: monitor.target },
-          at: new Date(atMs).toISOString(),
-          downtime_seconds: downtimeSeconds ?? null,
-          error: monitor.last_error,
-        },
-        parseHeaders(monitor.webhook_headers_json),
-      ),
-    );
+    out.push({
+      channel: "webhook",
+      payload: {
+        event: event === "down" ? "monitor.down" : "monitor.recovered",
+        monitor: { id: monitor.id, name: monitor.name, type: monitor.type, target: monitor.target, url: monitor.target },
+        at: new Date(atMs).toISOString(),
+        downtime_seconds: downtimeSeconds ?? null,
+        error: monitor.last_error,
+      },
+    });
   }
+  if (monitor.alert_email) out.push({ channel: "email", payload: { message } });
+  return out;
+}
 
-  if (monitor.alert_email) jobs.push(sendEmail(env, monitor, message));
+interface DeliveryRow {
+  id: number;
+  monitor_id: string;
+  channel: AlertChannel;
+  payload_json: string | null;
+  attempt_count: number;
+}
 
-  await Promise.allSettled(jobs);
+/** Envia UMA entrega (1 canal). Canal/destino são relidos do monitor atual
+ *  (retry usa a configuração vigente); o payload da fila é só o fallback
+ *  quando o monitor sumiu — nesse caso marca como falha terminal. */
+export async function sendDelivery(
+  env: Env,
+  delivery: DeliveryRow,
+  deps: SendDeps = {},
+): Promise<DeliveryResult> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const monitor = await env.DB.prepare("SELECT * FROM monitors WHERE id = ?")
+    .bind(delivery.monitor_id)
+    .first<MonitorRow>();
+  if (!monitor) return { ok: false, error: "monitor removido" };
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = delivery.payload_json ? (JSON.parse(delivery.payload_json) as Record<string, unknown>) : {};
+  } catch {
+    payload = {};
+  }
+  const message = typeof payload.message === "string" ? payload.message : String(payload.text ?? payload.content ?? "");
+
+  switch (delivery.channel) {
+    case "slack":
+      if (!monitor.slack_webhook_url) return { ok: false, error: "Slack não configurado" };
+      return postJson(monitor.slack_webhook_url, { text: message }, {}, fetchFn);
+    case "discord":
+      if (!monitor.discord_webhook_url) return { ok: false, error: "Discord não configurado" };
+      return postJson(monitor.discord_webhook_url, { content: message }, {}, fetchFn);
+    case "telegram":
+      if (!monitor.telegram_chat_id || !env.TELEGRAM_BOT_TOKEN) {
+        return { ok: false, error: "Telegram não configurado (chat_id/token)" };
+      }
+      return postJson(
+        `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
+        { chat_id: monitor.telegram_chat_id, text: message },
+        {},
+        fetchFn,
+      );
+    case "webhook":
+      if (!monitor.webhook_url) return { ok: false, error: "Webhook não configurado" };
+      return postJson(monitor.webhook_url, payload, parseHeaders(monitor.webhook_headers_json), fetchFn);
+    case "email":
+      return deps.sendEmailFn ? deps.sendEmailFn(env, monitor, message) : sendEmail(env, monitor, message);
+    default:
+      return { ok: false, error: "canal desconhecido" };
+  }
+}
+
+/** Grava a entrega, tenta enviar na hora e agenda retry em caso de falha.
+ *  Retorna quantas entregas foram enfileiradas. Nunca lança. */
+export async function queueAndSend(
+  env: Env,
+  monitor: MonitorRow,
+  event: AlertEvent,
+  atMs: number,
+  downtimeSeconds?: number,
+  deps: SendDeps = {},
+): Promise<number> {
+  if (monitor.alert_enabled !== 1) return 0;
+  const message = buildMessage(monitor, event, atMs, downtimeSeconds);
+  const queued = channelPayloads(env, monitor, event, message, atMs, downtimeSeconds);
+  let enqueued = 0;
+  for (const item of queued) {
+    const payloadJson = JSON.stringify(item.payload);
+    const ins = await env.DB.prepare(
+      `INSERT INTO alert_deliveries
+         (monitor_id, user_id, channel, event, status, attempt_count, next_attempt_at, payload_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)`,
+    )
+      .bind(monitor.id, monitor.user_id, item.channel, event, atMs, payloadJson, atMs, atMs)
+      .run();
+    const id = Number(ins.meta?.last_row_id ?? 0);
+    enqueued++;
+    if (!id) continue;
+    const result = await sendDelivery(env, { id, monitor_id: monitor.id, channel: item.channel, payload_json: payloadJson, attempt_count: 0 }, deps);
+    const attempts = 1;
+    if (result.ok) {
+      await env.DB.prepare(
+        "UPDATE alert_deliveries SET status = 'sent', attempt_count = ?, sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(attempts, atMs, atMs, id)
+        .run();
+    } else {
+      const next = nextRetryAt(attempts, atMs);
+      await env.DB.prepare(
+        "UPDATE alert_deliveries SET status = ?, attempt_count = ?, next_attempt_at = ?, last_error = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(next === null ? "failed" : "pending", attempts, next ?? atMs, result.error, atMs, id)
+        .run();
+    }
+  }
+  return enqueued;
+}
+
+/** Envia um alerta (compatibilidade): enfileira + tenta na hora. Nunca lança. */
+export async function notify(
+  env: Env,
+  monitor: MonitorRow,
+  event: AlertEvent,
+  atMs: number,
+  downtimeSeconds?: number,
+): Promise<void> {
+  await queueAndSend(env, monitor, event, atMs, downtimeSeconds);
+}
+
+/** Retenta entregas pendentes vencidas (chamado pelo cron de 1 min).
+ *  Limite por execução para respeitar subrequests; nunca lança. */
+export async function retryDueDeliveries(env: Env, now: number, limit = 20, deps: SendDeps = {}): Promise<number> {
+  const res = await env.DB.prepare(
+    `SELECT id, monitor_id, channel, payload_json, attempt_count
+       FROM alert_deliveries
+      WHERE status = 'pending' AND next_attempt_at <= ?
+      ORDER BY next_attempt_at ASC LIMIT ?`,
+  )
+    .bind(now, limit)
+    .all<DeliveryRow>();
+  let retried = 0;
+  for (const row of res.results) {
+    retried++;
+    const result = await sendDelivery(env, row, deps);
+    const attempts = row.attempt_count + 1;
+    if (result.ok) {
+      await env.DB.prepare(
+        "UPDATE alert_deliveries SET status = 'sent', attempt_count = ?, sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(attempts, now, now, row.id)
+        .run();
+    } else {
+      const next = nextRetryAt(attempts, now);
+      await env.DB.prepare(
+        "UPDATE alert_deliveries SET status = ?, attempt_count = ?, next_attempt_at = ?, last_error = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(next === null ? "failed" : "pending", attempts, next ?? now, result.error, now, row.id)
+        .run();
+    }
+  }
+  return retried;
 }

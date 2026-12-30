@@ -1,7 +1,7 @@
 import { CHECK_CONCURRENCY, CHECKS_PER_RUN_CAP, type Env } from "./env";
 import { nowMs, type MonitorRow } from "./db";
 import { runCheck, type CheckResult } from "./checks";
-import { notify } from "./alerts";
+import { notify, retryDueDeliveries } from "./alerts";
 
 interface MonitorState extends MonitorRow {}
 
@@ -185,6 +185,7 @@ export async function runDueChecks(env: Env, onlyUserId?: string): Promise<{ che
 
   if (due.length > 0) await runBatch(env, due, now, maintenance);
   await heartbeatSweep(env, now);
+  await retryDueDeliveries(env, nowMs());
   return { checked: due.length };
 }
 
@@ -218,4 +219,14 @@ export async function runCleanup(env: Env): Promise<void> {
   await env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)")
     .bind(nowMs(), nowMs() - 7 * 24 * 60 * 60 * 1000)
     .run();
+
+  // Entregas de alerta antigas (enviadas ou esgotadas) saem da fila de log.
+  for (let i = 0; i < 10; i++) {
+    const res = await env.DB.prepare(
+      "DELETE FROM alert_deliveries WHERE id IN (SELECT id FROM alert_deliveries WHERE status IN ('sent','failed') AND created_at < ? ORDER BY created_at ASC LIMIT 1000)",
+    )
+      .bind(cutoff)
+      .run();
+    if (!res.meta || res.meta.changes === 0) break;
+  }
 }
