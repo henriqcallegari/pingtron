@@ -108,6 +108,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
   const stats = await api(`/monitors/${encodeURIComponent(id)}/stats?days=30`).catch(() => null);
   const incidents = await api(`/monitors/${encodeURIComponent(id)}/incidents?limit=10`).catch(() => []);
   const checks = m.type === "heartbeat" ? [] : await api(`/monitors/${encodeURIComponent(id)}/checks?limit=200`).catch(() => []);
+  const deliveries = await api(`/monitors/${encodeURIComponent(id)}/alert-deliveries?limit=10`).catch(() => []);
   const heartbeat = m.type === "heartbeat" ? await api(`/monitors/${encodeURIComponent(id)}/heartbeat-info`).catch(() => null) : null;
   const origin = window.location.origin;
 
@@ -175,6 +176,17 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
         ${m.is_down && m.down_since ? `<dt>Fora do ar desde</dt><dd class="danger">${relativeDate(m.down_since)}</dd>` : ""}
         ${m.last_error ? `<dt>Último erro</dt><dd class="danger">${esc(m.last_error)}</dd>` : ""}
       </dl>
+    </section>
+
+    <section class="card">
+      <h2>Entregas de alerta recentes</h2>
+      ${deliveries.length === 0 ? `<p class="muted">Nenhuma entrega registrada ainda.</p>` : `
+      <table class="table"><thead><tr><th>Quando</th><th>Canal</th><th>Evento</th><th>Status</th><th>Tentativas</th><th>Último erro</th></tr></thead>
+      <tbody>${deliveries.map((d: any) => `<tr>
+        <td>${fmtDate(d.created_at)}</td><td>${esc(d.channel)}</td><td>${d.event === "down" ? "🔴 Queda" : "🟢 Recuperação"}</td>
+        <td>${d.status === "sent" ? '<span class="pill pill-up">Enviado</span>' : d.status === "pending" ? '<span class="pill pill-upd">Aguardando retry</span>' : '<span class="pill pill-down">Falhou</span>'}</td>
+        <td>${d.attempt_count}${d.status === "pending" && d.next_attempt_at ? ` <span class="muted small">(próx. ${relativeDate(d.next_attempt_at)})</span>` : ""}</td>
+        <td class="muted">${esc(d.last_error ?? "")}</td></tr>`).join("")}</tbody></table>`}
     </section>
 
     <section class="card">

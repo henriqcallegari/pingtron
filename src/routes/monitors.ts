@@ -532,6 +532,33 @@ export const incidentsSummary: Handler = async (ctx) => {
   });
 };
 
+/** Log de entregas de alerta do monitor (sem payload/segredos: só canal, evento, status, tentativas e último erro). */
+export const listAlertDeliveries: Handler = async (ctx) => {
+  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const url = new URL(ctx.request.url);
+  const limit = queryInt(url, "limit", 50, 1, 200);
+  const res = await ctx.env.DB.prepare(
+    `SELECT id, channel, event, status, attempt_count, next_attempt_at, last_error, sent_at, created_at, updated_at
+       FROM alert_deliveries WHERE monitor_id = ? ORDER BY created_at DESC LIMIT ?`,
+  )
+    .bind(monitor.id, limit)
+    .all<any>();
+  return json(
+    res.results.map((r: any) => ({
+      id: r.id,
+      channel: r.channel,
+      event: r.event,
+      status: r.status,
+      attempt_count: Number(r.attempt_count ?? 0),
+      next_attempt_at: iso(r.next_attempt_at),
+      last_error: r.last_error ?? null,
+      sent_at: iso(r.sent_at),
+      created_at: iso(r.created_at),
+      updated_at: iso(r.updated_at),
+    })),
+  );
+};
+
 export const heartbeatInfo: Handler = async (ctx) => {
   const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
   const origin = new URL(ctx.request.url).origin;

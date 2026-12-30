@@ -67,6 +67,7 @@ on("GET", "/api/v1/monitors/:id/timeline", monitorRoutes.timeline, true);
 on("GET", "/api/v1/monitors/:id/incidents", monitorRoutes.listIncidents, true);
 on("GET", "/api/v1/monitors/:id/incidents/summary", monitorRoutes.incidentsSummary, true);
 on("GET", "/api/v1/monitors/:id/heartbeat-info", monitorRoutes.heartbeatInfo, true);
+on("GET", "/api/v1/monitors/:id/alert-deliveries", monitorRoutes.listAlertDeliveries, true);
 
 // maintenance windows
 on("GET", "/api/v1/maintenance", maintenanceRoutes.listMaintenance, true);
