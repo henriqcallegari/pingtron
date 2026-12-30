@@ -57,9 +57,18 @@ export const createProject: Handler = async (ctx) => {
 export const updateProject: Handler = async (ctx) => {
   const project = await getOwnedProject(ctx.env, ctx.userId!, ctx.params.id!);
   const body = obj(ctx.body);
-  const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : project.name;
-  const description = typeof body.description === "string" ? body.description.slice(0, 500) : project.description;
-  const slug = typeof body.name === "string" && body.name.trim() ? await uniqueSlug(ctx.env, ctx.userId!, name, project.id) : project.slug;
+  const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 120) : project.name;
+  // description presente (inclusive "") substitui; ausente mantém. null não é texto => mantém.
+  const description =
+    body.description === undefined || body.description === null
+      ? project.description
+      : typeof body.description === "string"
+        ? body.description.slice(0, 500)
+        : project.description;
+  const slug =
+    typeof body.name === "string" && body.name.trim() && name !== project.name
+      ? await uniqueSlug(ctx.env, ctx.userId!, name, project.id)
+      : project.slug;
   await ctx.env.DB.prepare("UPDATE projects SET name = ?, description = ?, slug = ? WHERE id = ?")
     .bind(name, description, slug, project.id)
     .run();

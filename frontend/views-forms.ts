@@ -300,9 +300,14 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
     <div class="page-head"><div><h1>Projetos &amp; Status Pages</h1>
     <p class="muted">Cada projeto é uma status page pública compartilhável.</p></div></div>
 
-    <form id="project-form" class="card form form-row">
-      <label style="flex:1">Novo projeto<input name="name" required maxlength="120" placeholder="Ex.: Site institucional" /></label>
-      <button class="btn btn-primary" type="submit">Criar projeto</button>
+    <form id="project-form" class="card form">
+      <div class="form-row">
+        <label style="flex:1">Novo projeto<input name="name" required maxlength="120" placeholder="Ex.: Site institucional" /></label>
+        <button class="btn btn-primary" type="submit">Criar projeto</button>
+      </div>
+      <label>Descrição <span class="muted">(opcional — aparece na status page pública)</span>
+        <input name="description" maxlength="500" placeholder="Ex.: Sistemas críticos do tribunal — PJe, eproc…" />
+      </label>
     </form>
 
     <div class="project-list">
@@ -317,7 +322,20 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
           <button class="btn btn-ghost btn-sm" data-copy="${esc(`${origin}/status/${p.public_token}`)}" type="button">Copiar</button>
           <a class="btn btn-ghost btn-sm" href="/status/${esc(p.public_token)}">Abrir</a>
         </div>
+        <form class="project-edit form" data-edit-project="${p.id}" hidden>
+          <div class="form-row">
+            <label style="flex:1">Nome<input name="name" required maxlength="120" value="${esc(p.name)}" /></label>
+          </div>
+          <label>Descrição <span class="muted">(opcional — aparece na status page pública)</span>
+            <input name="description" maxlength="500" value="${esc(p.description ?? "")}" placeholder="Ex.: Sistemas críticos…" />
+          </label>
+          <div class="head-actions">
+            <button class="btn btn-primary btn-sm" type="submit">Salvar</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-cancel-edit="${p.id}">Cancelar</button>
+          </div>
+        </form>
         <div class="head-actions">
+          <button class="btn btn-ghost btn-sm" data-edit-toggle="${p.id}" type="button">Editar nome/descrição</button>
           <button class="btn btn-ghost btn-sm" data-toggle-public="${p.id}" type="button">${p.is_public ? "Tornar privada" : "Tornar pública"}</button>
           <button class="btn btn-ghost btn-sm" data-rotate="${p.id}" type="button">Rotacionar token</button>
           <button class="btn btn-danger btn-sm" data-delete-project="${p.id}" type="button">Excluir projeto</button>
@@ -330,14 +348,47 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
 
   root.querySelector<HTMLFormElement>("#project-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const name = ((ev.target as HTMLFormElement).elements.namedItem("name") as HTMLInputElement).value;
+    const form = ev.target as HTMLFormElement;
+    const name = ((form.elements.namedItem("name") as HTMLInputElement)?.value ?? "").trim();
+    const description = ((form.elements.namedItem("description") as HTMLInputElement)?.value ?? "").trim();
     try {
-      await api("/projects", "POST", { name });
+      await api("/projects", "POST", { name, description });
       toast("Projeto criado");
       await renderProjects(root, me);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao criar projeto", "err");
     }
+  });
+
+  // Editar nome/descrição (toggle por card; salva via PUT /projects/:id)
+  root.querySelectorAll<HTMLElement>("[data-edit-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = root.querySelector<HTMLFormElement>(`form[data-edit-project="${btn.dataset.editToggle}"]`);
+      if (!form) return;
+      form.hidden = !form.hidden;
+      if (!form.hidden) form.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-cancel-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = root.querySelector<HTMLFormElement>(`form[data-edit-project="${btn.dataset.cancelEdit}"]`);
+      if (form) form.hidden = true;
+    });
+  });
+  root.querySelectorAll<HTMLFormElement>("form[data-edit-project]").forEach((form) => {
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const id = form.dataset.editProject!;
+      const name = ((form.elements.namedItem("name") as HTMLInputElement)?.value ?? "").trim();
+      const description = ((form.elements.namedItem("description") as HTMLInputElement)?.value ?? "").trim();
+      try {
+        await api(`/projects/${encodeURIComponent(id)}`, "PUT", { name, description });
+        toast("Projeto atualizado");
+        await renderProjects(root, me);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "Erro ao atualizar projeto", "err");
+      }
+    });
   });
 
   root.querySelectorAll<HTMLElement>("[data-copy]").forEach((btn) => {
