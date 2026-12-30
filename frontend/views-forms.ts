@@ -1,4 +1,4 @@
-import { api, esc, fmtDate, logout } from "./api";
+import { api, esc, fmtDate, logout, setAccessToken } from "./api";
 import { formatHeaderLines, parseHeaderLines } from "../src/headers";
 import { appShell as shell, navigate, toast } from "./views-public";
 
@@ -18,6 +18,8 @@ const TARGET_HELP: Record<string, string> = {
   tcp: "Host e porta, ex.: db.meusite.com:5432 (ou preencha a porta abaixo)",
   dns: "Hostname, ex.: meusite.com",
   heartbeat: "Sem destino: seu job chama a URL de ping gerada após salvar.",
+  domain_expiry: "Domínio registrado, ex.: exemplo.com.br (consulta RDAP)",
+  ssl_expiry: "Domínio do site, ex.: meusite.com (consulta certificado no CertSpotter)",
 };
 
 export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any | null): Promise<void> {
@@ -41,6 +43,7 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     dns_record_type: "A",
     heartbeat_period_seconds: 300,
     heartbeat_grace_seconds: 60,
+    expiry_threshold_days: 30,
     failure_threshold: 1,
     alert_enabled: true,
     alert_email: "",
@@ -64,6 +67,8 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
           <option value="tcp" ${v.type === "tcp" ? "selected" : ""}>🔌 TCP / Porta</option>
           <option value="dns" ${v.type === "dns" ? "selected" : ""}>DNS</option>
           <option value="heartbeat" ${v.type === "heartbeat" ? "selected" : ""}>💓 Heartbeat (push)</option>
+          <option value="domain_expiry" ${v.type === "domain_expiry" ? "selected" : ""}>📅 Expiração de domínio (RDAP)</option>
+          <option value="ssl_expiry" ${v.type === "ssl_expiry" ? "selected" : ""}>🔒 Expiração de SSL (CertSpotter)</option>
         </select>
       </label>
 
@@ -112,6 +117,11 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       <div class="form-row" id="heartbeat-fields" hidden>
         <label>Período esperado (s)<input name="heartbeat_period_seconds" type="number" min="60" value="${v.heartbeat_period_seconds}" /></label>
         <label>Tolerância / graça (s)<input name="heartbeat_grace_seconds" type="number" min="0" value="${v.heartbeat_grace_seconds}" /></label>
+      </div>
+
+      <div class="form-row" id="expiry-fields" hidden>
+        <label>Alertar com antecedência (dias)<input name="expiry_threshold_days" type="number" min="0" max="3650" value="${v.expiry_threshold_days ?? 30}" /></label>
+        <p class="muted small" style="flex:2">O monitor fica “fora do ar” quando faltar menos que esse número de dias para vencer (e volta ao ar ao renovar).</p>
       </div>
 
       <div class="form-row">
@@ -187,6 +197,7 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     show("tcp-fields", t === "tcp");
     show("dns-fields", t === "dns");
     show("heartbeat-fields", t === "heartbeat");
+    show("expiry-fields", t === "domain_expiry" || t === "ssl_expiry");
     const help = root.querySelector<HTMLElement>("#target-help");
     if (help) help.textContent = TARGET_HELP[t] ?? "";
     const targetInput = root.querySelector<HTMLInputElement>("#target-input");
@@ -268,6 +279,9 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     if (type === "heartbeat") {
       payload.heartbeat_period_seconds = int("heartbeat_period_seconds", 300);
       payload.heartbeat_grace_seconds = int("heartbeat_grace_seconds", 60);
+    }
+    if (type === "domain_expiry" || type === "ssl_expiry") {
+      payload.expiry_threshold_days = int("expiry_threshold_days", 30);
     }
     payload.alert_email = get("alert_email") || null;
     payload.telegram_chat_id = get("telegram_chat_id") || null;
@@ -455,6 +469,27 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
     </section>
 
     <section class="card">
+      <h2>🔐 Segurança da conta</h2>
+      <form id="change-password-form" class="form">
+        <label>Senha atual<input type="password" name="current_password" required autocomplete="current-password" minlength="8" /></label>
+        <label>Nova senha (mín. 8 caracteres)<input type="password" name="new_password" required autocomplete="new-password" minlength="8" /></label>
+        <div class="alert-error" id="pw-error" hidden></div>
+        <div class="api-key-box" id="pw-ok" hidden></div>
+        <button class="btn btn-primary" type="submit">Trocar senha</button>
+        <p class="muted small">Ao trocar, todas as sessões e a API key são invalidadas — entre de novo com a nova senha e gere uma nova chave se precisar.</p>
+      </form>
+      <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
+        <h2 style="color:var(--red)">⚠ Excluir conta</h2>
+        <p class="muted small">Apaga sua conta, projetos, monitores, históricos e alertas. Não há como desfazer.</p>
+        <form id="delete-account-form" class="form">
+          <label>Confirme com sua senha<input type="password" name="password" required autocomplete="current-password" /></label>
+          <div class="alert-error" id="del-error" hidden></div>
+          <button class="btn btn-danger" type="submit">Excluir minha conta</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>🛠️ Janelas de manutenção</h2>
       <p class="muted">Durante a janela, checks do alvo são pulados — sem incidentes nem alertas falsos.</p>
       <form id="maintenance-form" class="form">
@@ -495,6 +530,44 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
       toast("API key rotacionada");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao rotacionar", "err");
+    }
+  });
+
+  root.querySelector<HTMLFormElement>("#change-password-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const current = ((form.elements.namedItem("current_password") as HTMLInputElement)?.value ?? "");
+    const next = ((form.elements.namedItem("new_password") as HTMLInputElement)?.value ?? "");
+    const errBox = root.querySelector<HTMLElement>("#pw-error")!;
+    const okBox = root.querySelector<HTMLElement>("#pw-ok")!;
+    errBox.hidden = true; okBox.hidden = true;
+    try {
+      await api("/me/change-password", "POST", { current_password: current, new_password: next });
+      setAccessToken(null);
+      okBox.hidden = false;
+      okBox.textContent = "Senha trocada. Você será desconectado — entre novamente com a nova senha.";
+      setTimeout(() => navigate("/login"), 1500);
+    } catch (err) {
+      errBox.hidden = false;
+      errBox.textContent = err instanceof Error ? err.message : "Erro ao trocar a senha";
+    }
+  });
+
+  root.querySelector<HTMLFormElement>("#delete-account-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const password = ((form.elements.namedItem("password") as HTMLInputElement)?.value ?? "");
+    const errBox = root.querySelector<HTMLElement>("#del-error")!;
+    if (!confirm("Excluir sua conta e todos os dados? Esta ação não pode ser desfeita.")) return;
+    errBox.hidden = true;
+    try {
+      await api("/me", "DELETE", { password });
+      setAccessToken(null);
+      toast("Conta excluída");
+      navigate("/");
+    } catch (err) {
+      errBox.hidden = false;
+      errBox.textContent = err instanceof Error ? err.message : "Erro ao excluir a conta";
     }
   });
 

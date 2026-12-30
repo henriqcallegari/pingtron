@@ -1,4 +1,4 @@
-export type MonitorType = "http" | "keyword" | "tcp" | "dns" | "heartbeat";
+export type MonitorType = "http" | "keyword" | "tcp" | "dns" | "heartbeat" | "domain_expiry" | "ssl_expiry";
 
 export interface UserRow {
   id: string;
@@ -43,6 +43,7 @@ export interface MonitorRow {
   heartbeat_period_seconds: number;
   heartbeat_grace_seconds: number;
   heartbeat_token: string;
+  expiry_threshold_days: number;
   failure_threshold: number;
   failure_count: number;
   is_down: number;
@@ -125,6 +126,7 @@ export function monitorOut(m: MonitorRow, extra: Record<string, unknown> = {}): 
     heartbeat_period_seconds: m.heartbeat_period_seconds,
     heartbeat_grace_seconds: m.heartbeat_grace_seconds,
     heartbeat_token: m.heartbeat_token,
+    expiry_threshold_days: m.expiry_threshold_days ?? 30,
     failure_threshold: m.failure_threshold,
     failure_count: m.failure_count,
     is_down: m.is_down === 1,

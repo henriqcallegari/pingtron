@@ -125,6 +125,7 @@ export function renderLogin(root: HTMLElement): void {
        <label>Email<input type="email" name="email" required autocomplete="email" placeholder="voce@empresa.com" /></label>
        <label>Senha<input type="password" name="password" required autocomplete="current-password" placeholder="••••••••" /></label>
        <button class="btn btn-primary btn-block" type="submit">Entrar</button>
+       <p class="muted center">Esqueceu a senha? <a href="/forgot-password">Redefinir</a></p>
        <p class="muted center">Ainda não tem conta? <a href="/register">Criar grátis</a></p>
      </form>`,
   );
@@ -176,6 +177,69 @@ export function renderRegister(root: HTMLElement): void {
     } catch (err) {
       errBox.hidden = false;
       errBox.textContent = err instanceof Error ? err.message : "Erro ao criar conta";
+    }
+  });
+}
+
+export function renderForgotPassword(root: HTMLElement): void {
+  root.innerHTML = authShell(
+    "Redefinir senha",
+    "Informe seu e-mail. Se a conta existir, enviaremos um link (válido por 1 hora) para criar uma nova senha.",
+    `<form id="forgot-form" class="form">
+       <label>Email<input type="email" name="email" required autocomplete="email" placeholder="voce@empresa.com" /></label>
+       <div class="api-key-box" id="forgot-ok" hidden></div>
+       <button class="btn btn-primary btn-block" type="submit">Enviar link de redefinição</button>
+       <p class="muted center">Lembrou a senha? <a href="/login">Entrar</a></p>
+     </form>`,
+  );
+  root.querySelector<HTMLFormElement>("#forgot-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const email = (form.elements.namedItem("email") as HTMLInputElement).value;
+    const okBox = root.querySelector<HTMLElement>("#forgot-ok")!;
+    try {
+      await api("/auth/password-reset/request", "POST", { email }, { auth: false });
+    } catch {
+      /* resposta genérica de propósito */
+    }
+    okBox.hidden = false;
+    okBox.textContent = "Se a conta existir, você receberá um e-mail com as instruções. Confira também a caixa de spam.";
+    form.reset();
+  });
+}
+
+export function renderResetPassword(root: HTMLElement): void {
+  const token = new URLSearchParams(window.location.search).get("token") ?? "";
+  root.innerHTML = authShell(
+    "Nova senha",
+    "Escolha uma senha nova para sua conta.",
+    token
+      ? `<form id="reset-form" class="form">
+           <label>Nova senha (mín. 8 caracteres)<input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="••••••••" /></label>
+           <label>Confirme a nova senha<input type="password" name="confirm" required minlength="8" autocomplete="new-password" placeholder="••••••••" /></label>
+           <button class="btn btn-primary btn-block" type="submit">Definir nova senha</button>
+           <p class="muted center"><a href="/login">Voltar ao login</a></p>
+         </form>`
+      : `<p class="muted">Link inválido ou expirado. <a href="/forgot-password">Pedir um novo link</a>.</p>`,
+  );
+  root.querySelector<HTMLFormElement>("#reset-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const password = (form.elements.namedItem("password") as HTMLInputElement).value;
+    const confirmPw = (form.elements.namedItem("confirm") as HTMLInputElement).value;
+    const errBox = root.querySelector<HTMLElement>("#auth-error")!;
+    if (password !== confirmPw) {
+      errBox.hidden = false;
+      errBox.textContent = "As senhas não coincidem.";
+      return;
+    }
+    try {
+      await api("/auth/password-reset/confirm", "POST", { token, new_password: password }, { auth: false });
+      toast("Senha redefinida! Entre com a nova senha.");
+      navigate("/login");
+    } catch (err) {
+      errBox.hidden = false;
+      errBox.textContent = err instanceof Error ? err.message : "Erro ao redefinir a senha";
     }
   });
 }

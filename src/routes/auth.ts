@@ -1,7 +1,8 @@
 import { HttpError, jwtSecret, maxMonitors } from "../env";
-import { ACCESS_TTL_SECONDS, generateApiKey, hashPassword, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { ACCESS_TTL_SECONDS, consumePasswordReset, generateApiKey, hashPassword, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
 import { newId, nowMs } from "../db";
 import { json, obj, optString, reqString, type Ctx, type Handler } from "../http";
+import { sendTransactionalEmail } from "../mail";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -100,6 +101,112 @@ export const rotateApiKey: Handler = async (ctx) => {
     .bind(apiKey.hash, apiKey.prefix, ctx.userId!)
     .run();
   return json({ api_key: apiKey.raw, api_key_prefix: apiKey.prefix, warning: "Guarde esta chave: ela não será exibida novamente (só o prefixo)." });
+};
+
+const MIN_PASSWORD_LENGTH = 8;
+
+function assertPassword(password: string): void {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw new HttpError(400, `Senha deve ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres`, "validation");
+  }
+  if (password.length > 200) throw new HttpError(400, "Senha excede 200 caracteres", "validation");
+}
+
+/** Troca a senha do usuário logado. Exige a senha atual; revoga todas as
+ *  sessões (refresh) e a API key — é preciso entrar de novo. */
+export const changePassword: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const current = reqString(body, "current_password", 200);
+  const next = reqString(body, "new_password", 200);
+  assertPassword(next);
+  const user = await loadUser(ctx.env, ctx.userId!);
+  const valid = await verifyPassword(current, user.password_hash);
+  if (!valid) throw new HttpError(401, "Senha atual inválida", "invalid_credentials");
+  await ctx.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
+    .bind(await hashPassword(next, ctx.env), user.id)
+    .run();
+  await revokeAllRefreshTokens(ctx.env, user.id);
+  await ctx.env.DB.prepare("UPDATE users SET api_key_hash = NULL, api_key_prefix = NULL WHERE id = ?")
+    .bind(user.id)
+    .run();
+  return json({ ok: true }, 200, { "Set-Cookie": refreshCookieHeader(ctx.env, ctx.request, "", 0) });
+};
+
+/** Solicita reset: sempre responde ok (não revela se o e-mail existe).
+ *  Se o usuário existir, gera token (hasheado, 1h, uso único) e tenta enviar
+ *  por e-mail; sem binding de e-mail o envio é pulado (log). */
+export const requestPasswordReset: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const emailRaw = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const user = EMAIL_RE.test(emailRaw)
+    ? await ctx.env.DB.prepare("SELECT id, email FROM users WHERE email = ?").bind(emailRaw).first<{ id: string; email: string }>()
+    : null;
+  if (user) {
+    const raw = await issuePasswordReset(ctx.env, user.id);
+    const origin = new URL(ctx.request.url).origin;
+    await sendTransactionalEmail(
+      ctx.env,
+      user.email,
+      "[Pingtron] Redefina sua senha",
+      [
+        "Recebemos um pedido para redefinir a senha da sua conta Pingtron.",
+        "",
+        `Acesse ${origin}/reset-password?token=${raw} para escolher uma nova senha.`,
+        "O link expira em 1 hora e só pode ser usado uma vez.",
+        "Se você não pediu isso, ignore este e-mail — sua senha não será alterada.",
+      ].join("\n"),
+    );
+  }
+  return json({ ok: true });
+};
+
+/** Consome o token e redefine a senha; revoga sessões e a API key. */
+export const resetPassword: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const token = reqString(body, "token", 500);
+  const next = reqString(body, "new_password", 200);
+  assertPassword(next);
+  const userId = await consumePasswordReset(ctx.env, token);
+  await ctx.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
+    .bind(await hashPassword(next, ctx.env), userId)
+    .run();
+  await revokeAllRefreshTokens(ctx.env, userId);
+  await ctx.env.DB.prepare("UPDATE users SET api_key_hash = NULL, api_key_prefix = NULL WHERE id = ?")
+    .bind(userId)
+    .run();
+  return json({ ok: true });
+};
+
+/** Exclui a conta e tudo que pertence ao usuário (exige a senha atual).
+ *  D1 sem garantia de FK cascade: apaga filhos explicitamente antes do user. */
+export const deleteAccount: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const password = reqString(body, "password", 200);
+  const user = await loadUser(ctx.env, ctx.userId!);
+  const valid = await verifyPassword(password, user.password_hash);
+  if (!valid) throw new HttpError(401, "Senha inválida", "invalid_credentials");
+  const db = ctx.env.DB;
+  const monitorIds = await db
+    .prepare("SELECT id FROM monitors WHERE user_id = ?")
+    .bind(user.id)
+    .all<{ id: string }>();
+  for (const { id } of monitorIds.results) {
+    await db.prepare("DELETE FROM checks WHERE monitor_id = ?").bind(id).run();
+    await db.prepare("DELETE FROM incidents WHERE monitor_id = ?").bind(id).run();
+    await db.prepare("DELETE FROM alert_deliveries WHERE monitor_id = ?").bind(id).run();
+    await db.prepare("DELETE FROM maintenance_windows WHERE monitor_id = ?").bind(id).run();
+  }
+  await db.prepare("DELETE FROM monitors WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM maintenance_windows WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM projects WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run();
+  return json({ ok: true }, 200, { "Set-Cookie": refreshCookieHeader(ctx.env, ctx.request, "", 0) });
 };
 
 export const usage: Handler = async (ctx) => {

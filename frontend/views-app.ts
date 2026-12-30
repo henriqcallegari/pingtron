@@ -25,6 +25,8 @@ const TYPE_LABEL: Record<string, string> = {
   tcp: "TCP/Porta",
   dns: "DNS",
   heartbeat: "Heartbeat",
+  domain_expiry: "Expiração de domínio",
+  ssl_expiry: "Expiração de SSL",
 };
 
 async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
@@ -174,6 +176,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
         ${m.type === "keyword" ? `<dt>Keyword</dt><dd class="mono">${esc(m.keyword)} ${m.keyword_negated ? "(proibida)" : "(obrigatória)"}</dd>` : ""}
         ${m.type === "tcp" ? `<dt>Porta</dt><dd>${esc(String(m.port ?? (m.target.split(":").pop() ?? "—")))}</dd>` : ""}
         ${m.type === "dns" ? `<dt>Registro DNS</dt><dd>${esc(m.dns_record_type)}</dd>` : ""}
+        ${m.type === "domain_expiry" || m.type === "ssl_expiry" ? `<dt>Vence em menos de</dt><dd>${esc(String(m.expiry_threshold_days ?? 30))} dias → alerta</dd>` : ""}
         <dt>Falhas p/ alertar</dt><dd>${esc(String(m.failure_threshold))}</dd>
         <dt>Alertas</dt><dd>${m.alert_enabled ? "Ativados" : "Desativados"} (${Object.entries(m.alerts_configured ?? {}).filter(([, v]) => v).map(([k]) => k).join(", ") || "nenhum canal"})</dd>
         <dt>Próximo check</dt><dd>${relativeDate(m.next_check_at)}</dd>

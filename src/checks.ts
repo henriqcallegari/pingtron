@@ -245,6 +245,98 @@ export async function checkDns(monitor: MonitorRow, opts: RunOptions = {}): Prom
   }
 }
 
+const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
+
+/** Normaliza o alvo para um domínio (aceita URL ou host[:porta]/path). */
+export function domainOf(target: string): string | null {
+  const host = hostnameOf(target).toLowerCase().replace(/\.$/, "").replace(/:\d+$/, "");
+  return DOMAIN_RE.test(host) ? host : null;
+}
+
+/** Interpreta a resposta RDAP: data do evento `expiration` (ms) ou null. */
+export function parseRdapExpiry(data: unknown): number | null {
+  if (!data || typeof data !== "object") return null;
+  const events = (data as { events?: Array<{ eventAction?: string; eventDate?: string }> }).events;
+  if (!Array.isArray(events)) return null;
+  const ev = events.find((e) => e?.eventAction === "expiration" && typeof e.eventDate === "string");
+  if (!ev?.eventDate) return null;
+  const ms = Date.parse(ev.eventDate);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Interpreta a resposta do CertSpotter: maior notAfter (ms) ou null. */
+export function parseCertSpotterExpiry(data: unknown): number | null {
+  if (!Array.isArray(data)) return null;
+  let best: number | null = null;
+  for (const cert of data) {
+    if (!cert || typeof cert !== "object") continue;
+    const na = (cert as { not_after?: string }).not_after;
+    if (typeof na !== "string") continue;
+    const ms = Date.parse(na);
+    if (Number.isFinite(ms) && (best === null || ms > best)) best = ms;
+  }
+  return best;
+}
+
+function expiryResult(kind: "domínio" | "certificado SSL", expiryMs: number, thresholdDays: number, ms: number): CheckResult {
+  const days = Math.round((expiryMs - Date.now()) / 86_400_000);
+  const date = new Date(expiryMs).toISOString().slice(0, 10);
+  if (days < 0) return fail(`${kind} expirado em ${date} (há ${-days}d)`, ms);
+  if (days <= thresholdDays) return fail(`${kind} expira em ${days}d (${date})`, ms);
+  return { ok: true, responseTimeMs: ms, statusCode: null, error: null };
+}
+
+export async function checkDomainExpiry(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const domain = domainOf(monitor.target);
+  if (!domain) return fail("Domínio inválido para expiry (ex.: exemplo.com.br)");
+  if (!opts.allowPrivate && isPrivateHost(domain)) return fail("Destino bloqueado por segurança (SSRF)");
+  const threshold = Math.max(0, Math.floor(monitor.expiry_threshold_days ?? 30));
+  const start = performance.now();
+  try {
+    const response = await timedFetch(
+      fetchFn,
+      `https://rdap.org/domain/${encodeURIComponent(domain)}`,
+      { headers: { Accept: "application/rdap+json, application/json" } },
+      Math.max(1, monitor.timeout_seconds) * 1000,
+    );
+    const ms = Math.round(performance.now() - start);
+    if (response.status === 404) return fail(`Domínio não encontrado no RDAP: ${domain}`, ms, 404);
+    if (!response.ok) return fail(`RDAP respondeu HTTP ${response.status}`, ms, response.status);
+    const expiry = parseRdapExpiry(await response.json());
+    if (expiry === null) return fail(`RDAP sem data de expiração para ${domain}`, ms, response.status);
+    return expiryResult("domínio", expiry, threshold, ms);
+  } catch (err) {
+    const ms = Math.round(performance.now() - start);
+    return fail(`Falha na consulta RDAP: ${err instanceof Error ? err.message : String(err)}`, ms);
+  }
+}
+
+export async function checkSslExpiry(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const domain = domainOf(monitor.target);
+  if (!domain) return fail("Domínio inválido para expiry (ex.: exemplo.com.br)");
+  if (!opts.allowPrivate && isPrivateHost(domain)) return fail("Destino bloqueado por segurança (SSRF)");
+  const threshold = Math.max(0, Math.floor(monitor.expiry_threshold_days ?? 30));
+  const start = performance.now();
+  try {
+    const response = await timedFetch(
+      fetchFn,
+      `https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(domain)}&include_subdomains=false&expand=dns_names`,
+      { headers: { Accept: "application/json" } },
+      Math.max(1, monitor.timeout_seconds) * 1000,
+    );
+    const ms = Math.round(performance.now() - start);
+    if (!response.ok) return fail(`CertSpotter respondeu HTTP ${response.status}`, ms, response.status);
+    const expiry = parseCertSpotterExpiry(await response.json());
+    if (expiry === null) return fail(`Nenhum certificado emitido para ${domain}`, ms, response.status);
+    return expiryResult("certificado SSL", expiry, threshold, ms);
+  } catch (err) {
+    const ms = Math.round(performance.now() - start);
+    return fail(`Falha na consulta CertSpotter: ${err instanceof Error ? err.message : String(err)}`, ms);
+  }
+}
+
 /** Dispatches a check by monitor type. Heartbeat monitors are never polled. */
 export async function runCheck(monitor: MonitorRow, opts: RunOptions = {}): Promise<CheckResult> {
   switch (monitor.type) {
@@ -252,6 +344,10 @@ export async function runCheck(monitor: MonitorRow, opts: RunOptions = {}): Prom
       return checkTcp(monitor, opts);
     case "dns":
       return checkDns(monitor, opts);
+    case "domain_expiry":
+      return checkDomainExpiry(monitor, opts);
+    case "ssl_expiry":
+      return checkSslExpiry(monitor, opts);
     case "heartbeat":
       return fail("Monitor heartbeat não é verificado por polling");
     case "http":

@@ -169,6 +169,44 @@ export async function revokeRefreshToken(env: Env, rawToken: string): Promise<vo
     .run();
 }
 
+// ---------- password reset (opaque token, hashed at rest, single use, 1h TTL) ----------
+export const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+export async function issuePasswordReset(env: Env, userId: string): Promise<string> {
+  const raw = b64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const now = nowMs();
+  // Invalidate any previous pending tokens for this user.
+  await env.DB.prepare("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL")
+    .bind(now, userId)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(newId(), userId, await sha256Hex(raw), now + PASSWORD_RESET_TTL_MS, now)
+    .run();
+  return raw;
+}
+
+/** Consome o token (marca used_at) e retorna o userId; lança se inválido/expirado/usado. */
+export async function consumePasswordReset(env: Env, rawToken: string): Promise<string> {
+  const hash = await sha256Hex(rawToken);
+  const row = await env.DB.prepare("SELECT * FROM password_resets WHERE token_hash = ?")
+    .bind(hash)
+    .first<{ user_id: string; expires_at: number; used_at: number | null }>();
+  if (!row || row.used_at !== null) throw new HttpError(401, "Token de redefinição inválido", "invalid_token");
+  const now = nowMs();
+  if (row.expires_at < now) throw new HttpError(401, "Token de redefinição expirado", "invalid_token");
+  await env.DB.prepare("UPDATE password_resets SET used_at = ? WHERE token_hash = ?").bind(now, hash).run();
+  return row.user_id;
+}
+
+/** Revoga todas as sessões (refresh tokens) do usuário. */
+export async function revokeAllRefreshTokens(env: Env, userId: string): Promise<void> {
+  await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+    .bind(nowMs(), userId)
+    .run();
+}
+
 // ---------- API keys (personal, for external integrations) ----------
 export async function generateApiKey(): Promise<{ raw: string; hash: string; prefix: string }> {
   const raw = `ptk_${b64urlEncode(crypto.getRandomValues(new Uint8Array(32)))}`;
