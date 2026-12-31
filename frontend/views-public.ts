@@ -1,7 +1,7 @@
 import { api, esc, fmtDate, setAccessToken } from "./api";
 
 export function logo(size = 34): string {
-  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="pt-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#3B82F6"/></linearGradient></defs><rect x="2" y="2" width="32" height="32" rx="8" fill="#0B1120" stroke="#38BDF8" stroke-opacity="0.45"/><path d="M6 18h5.5l2.4-6.5 3.6 13 2.6-6.5H30" stroke="url(#pt-logo-grad)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Pingtron</strong></span>`;
+  return `<span class="logo"><svg width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="2" width="32" height="32" rx="8" fill="#0d1424" stroke="#38BDF8" stroke-opacity="0.35"/><path d="M6 18h5.5l2.4-6.5 3.6 13 2.6-6.5H30" stroke="#7DD3FC" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Pingtron</strong></span>`;
 }
 
 const NAV_ICONS: Record<string, string> = {
@@ -66,7 +66,6 @@ export function renderLanding(root: HTMLElement): void {
     </header>
     <main class="landing">
       <section class="hero">
-        <span class="badge">⚡ Hospedado na Cloudflare · 50 monitores grátis · checks a partir de 1 min</span>
         <h1>Seu site caiu?<br /><span class="accent">Você sabe antes dos seus clientes.</span></h1>
         <p class="hero-sub">O Pingtron monitora sites, APIs, portas, DNS e jobs (heartbeat) com checks de 1 a 5 minutos,
         alertas em tempo real no Slack, Discord, Telegram, email e webhook — e uma status page pública para compartilhar.</p>
@@ -82,25 +81,25 @@ export function renderLanding(root: HTMLElement): void {
         </div>
       </section>
       <section class="features">
-        <div class="card feature"><h3>🌐 HTTP &amp; Keyword</h3><p>Status code configurável, método, headers, redirects e busca de texto no corpo da resposta.</p></div>
-        <div class="card feature"><h3>🔌 TCP / Porta &amp; DNS</h3><p>Portas cruas via socket TCP e resolução DNS via DoH — sem servidor próprio.</p></div>
-        <div class="card feature"><h3>💓 Heartbeat</h3><p>Seus cron jobs e scripts avisam o Pingtron; se pararem de pingar, você é alertado.</p></div>
-        <div class="card feature"><h3>🔔 Alertas em tempo real</h3><p>Slack, Discord, Telegram, email e webhook genérico (Zapier, n8n, seu próprio sistema…).</p></div>
-        <div class="card feature"><h3>📊 Status page pública</h3><p>Página compartilhável com uptime 30d, timeline 24h, SLA mensal e incidentes recentes.</p></div>
-        <div class="card feature"><h3>🛠️ Manutenção agendada</h3><p>Janelas de manutenção por projeto ou monitor: sem alertas falsos durante deploy.</p></div>
+        <div class="card feature"><h3>HTTP &amp; Keyword</h3><p>Status code configurável, método, headers, redirects e busca de texto no corpo da resposta.</p></div>
+        <div class="card feature"><h3>TCP / Porta &amp; DNS</h3><p>Portas cruas via socket TCP e resolução DNS via DoH — sem servidor próprio.</p></div>
+        <div class="card feature"><h3>Heartbeat</h3><p>Seus cron jobs e scripts avisam o Pingtron; se pararem de pingar, você é alertado.</p></div>
+        <div class="card feature"><h3>Alertas em tempo real</h3><p>Slack, Discord, Telegram, email e webhook genérico (Zapier, n8n, seu próprio sistema…).</p></div>
+        <div class="card feature"><h3>Status page pública</h3><p>Página compartilhável com uptime 30d, timeline 24h, SLA mensal e incidentes recentes.</p></div>
+        <div class="card feature"><h3>Manutenção agendada</h3><p>Janelas de manutenção por projeto ou monitor: sem alertas falsos durante deploy.</p></div>
       </section>
       <section class="compare card">
         <h2>Pingtron vs. o plano free clássico</h2>
         <div class="compare-grid">
           <div><strong>✓</strong> Mesmos tipos essenciais (HTTP, keyword, porta, heartbeat) <em>+ DNS</em></div>
           <div><strong>✓</strong> Checks de <strong>1 min</strong> (vs. 5 min)</div>
-          <div><strong>✓</strong> Roda na <strong>Cloudflare</strong>: Workers + D1, custo zero de servidor</div>
+          <div><strong>✓</strong> Infraestrutura gerenciada: <strong>sem servidor próprio</strong> pra manter</div>
           <div><strong>✓</strong> API REST + API key para integrações</div>
           <div><strong>✓</strong> Webhook genérico de saída em cada monitor</div>
           <div><strong>—</strong> Ping ICMP e SSL expiry: limitação da plataforma (ver docs)</div>
         </div>
       </section>
-      <footer class="footer muted">Pingtron — monitoramento de uptime open-core. Feito para rodar 100% no plano free da Cloudflare.</footer>
+      <footer class="footer muted">Pingtron — monitoramento de uptime. Status pages, alertas em tempo real e checks a partir de 1 minuto.</footer>
     </main>`;
 }
 

@@ -39,11 +39,11 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
   const content = `
     <div class="page-head">
       <div><h1>Dashboard</h1><p class="muted">${esc(me.email)} · ${usage ? `${usage.monitors}/${usage.monitors_limit} monitores · ${usage.checks_24h ?? 0} checks/24h` : ""}</p></div>
-      <a class="btn btn-primary" href="/app/monitors/new">＋ Novo monitor</a>
+      <a class="btn btn-primary" href="/app/monitors/new"><span class="btn-icon" aria-hidden="true">+</span>Novo monitor</a>
     </div>
     <div class="overview-strip ${down ? "is-down" : "is-ok"}">
       <div class="overview-status"><span class="dot ${down ? "dot-down" : "dot-up"}"></span><strong>${down ? `${down} monitor${down > 1 ? "es" : ""} fora do ar` : monitors.length ? "Todos os monitores operacionais" : "Nenhum monitor cadastrado"}</strong></div>
-      <span class="muted small">Checks automáticos a cada minuto via Cloudflare Cron</span>
+      <span class="muted small">Checks automáticos a cada minuto</span>
     </div>
     <div class="stat-grid">
       <div class="card stat"><span class="stat-label">Total de monitores</span><strong class="stat-value">${monitors.length}</strong></div>
@@ -115,14 +115,14 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
   const origin = window.location.origin;
 
   const content = `
-    <a class="muted back-link" href="/app">← Voltar ao dashboard</a>
+    <a class="muted back-link" href="/app"><span class="btn-icon" aria-hidden="true">←</span>Voltar ao dashboard</a>
     <div class="page-head">
       <div>
         <h1>${esc(m.name)} ${statusPill(m)}</h1>
         <p class="mono muted">${esc(TYPE_LABEL[m.type] ?? m.type)} · ${esc(m.target || "(push — sem destino)")}</p>
       </div>
       <div class="head-actions">
-        <button class="btn btn-ghost" id="check-now-btn" type="button" ${m.type === "heartbeat" ? "disabled" : ""}>▶ Verificar agora</button>
+        <button class="btn btn-ghost" id="check-now-btn" type="button" ${m.type === "heartbeat" ? "disabled" : ""}><span class="btn-icon" aria-hidden="true">▶</span>Verificar agora</button>
         ${m.is_paused ? `<button class="btn btn-primary" id="resume-btn" type="button">Retomar</button>` : `<button class="btn btn-ghost" id="pause-btn" type="button">Pausar</button>`}
         <a class="btn btn-ghost" href="/app/monitors/${m.id}/edit">Editar</a>
         <button class="btn btn-danger" id="delete-btn" type="button">Excluir</button>
@@ -138,7 +138,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
 
     ${m.type === "heartbeat" && heartbeat ? `
     <section class="card">
-      <h2>💓 Heartbeat</h2>
+      <h2>Heartbeat</h2>
       <p class="muted">Seu job deve chamar esta URL a cada <strong>${heartbeat.period_seconds}s</strong> (tolerância de ${heartbeat.grace_seconds}s). Se parar de pingar, o Pingtron abre um incidente e alerta.</p>
       <div class="copy-row">
         <code class="copy-box">${esc(heartbeat.ping_url)}</code>
@@ -190,7 +190,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
       ${deliveries.length === 0 ? `<p class="muted">Nenhuma entrega registrada ainda.</p>` : `
       <table class="table"><thead><tr><th>Quando</th><th>Canal</th><th>Evento</th><th>Status</th><th>Tentativas</th><th>Último erro</th></tr></thead>
       <tbody>${deliveries.map((d: any) => `<tr>
-        <td>${fmtDate(d.created_at)}</td><td>${esc(d.channel)}</td><td>${d.event === "down" ? "🔴 Queda" : "🟢 Recuperação"}</td>
+        <td>${fmtDate(d.created_at)}</td><td>${esc(d.channel)}</td><td>${d.event === "down" ? '<span class="pill pill-down">Queda</span>' : '<span class="pill pill-up">Recuperação</span>'}</td>
         <td>${d.status === "sent" ? '<span class="pill pill-up">Enviado</span>' : d.status === "pending" ? '<span class="pill pill-upd">Aguardando retry</span>' : '<span class="pill pill-down">Falhou</span>'}</td>
         <td>${d.attempt_count}${d.status === "pending" && d.next_attempt_at ? ` <span class="muted small">(próx. ${relativeDate(d.next_attempt_at)})</span>` : ""}</td>
         <td class="muted">${esc(d.last_error ?? "")}</td></tr>`).join("")}</tbody></table>`}
@@ -198,7 +198,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
 
     <section class="card">
       <h2>Incidentes recentes</h2>
-      ${incidents.length === 0 ? `<p class="muted">Nenhum incidente registrado. 🎉</p>` : `
+      ${incidents.length === 0 ? `<p class="muted">Nenhum incidente registrado.</p>` : `
       <table class="table"><thead><tr><th>Início</th><th>Fim</th><th>Duração</th><th>Status</th><th>Erro</th></tr></thead>
       <tbody>${incidents.map((i: any) => `<tr>
         <td>${fmtDate(i.started_at)}</td><td>${fmtDate(i.ended_at)}</td>

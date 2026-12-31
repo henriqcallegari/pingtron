@@ -53,22 +53,22 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
   };
 
   const content = `
-    <a class="muted back-link" href="${isEdit ? `/app/monitors/${monitor.id}` : "/app"}">← Voltar</a>
+    <a class="muted back-link" href="${isEdit ? `/app/monitors/${monitor.id}` : "/app"}"><span class="btn-icon" aria-hidden="true">←</span>Voltar</a>
     <div class="page-head"><div><h1>${isEdit ? "Editar monitor" : "Novo monitor"}</h1>
-    <p class="muted">Checks a cada minuto via Cloudflare Cron. No plano free do Pingtron: até 50 monitores.</p></div></div>
+    <p class="muted">Checks a cada minuto. No plano free do Pingtron: até 50 monitores.</p></div></div>
 
     <form id="monitor-form" class="card form form-wide">
       <label>Nome<input name="name" required maxlength="120" value="${esc(v.name)}" placeholder="Meu site principal" /></label>
 
       <label>Tipo
         <select name="type" id="type-select">
-          <option value="http" ${v.type === "http" ? "selected" : ""}>🌐 HTTP(s)</option>
-          <option value="keyword" ${v.type === "keyword" ? "selected" : ""}>🔤 Keyword</option>
-          <option value="tcp" ${v.type === "tcp" ? "selected" : ""}>🔌 TCP / Porta</option>
+          <option value="http" ${v.type === "http" ? "selected" : ""}>HTTP(s)</option>
+          <option value="keyword" ${v.type === "keyword" ? "selected" : ""}>Keyword</option>
+          <option value="tcp" ${v.type === "tcp" ? "selected" : ""}>TCP / Porta</option>
           <option value="dns" ${v.type === "dns" ? "selected" : ""}>DNS</option>
-          <option value="heartbeat" ${v.type === "heartbeat" ? "selected" : ""}>💓 Heartbeat (push)</option>
-          <option value="domain_expiry" ${v.type === "domain_expiry" ? "selected" : ""}>📅 Expiração de domínio (RDAP)</option>
-          <option value="ssl_expiry" ${v.type === "ssl_expiry" ? "selected" : ""}>🔒 Expiração de SSL (CertSpotter)</option>
+          <option value="heartbeat" ${v.type === "heartbeat" ? "selected" : ""}>Heartbeat (push)</option>
+          <option value="domain_expiry" ${v.type === "domain_expiry" ? "selected" : ""}>Expiração de domínio (RDAP)</option>
+          <option value="ssl_expiry" ${v.type === "ssl_expiry" ? "selected" : ""}>Expiração de SSL (CertSpotter)</option>
         </select>
       </label>
 
@@ -141,7 +141,7 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       </label>
 
       <fieldset class="fieldset">
-        <legend>🔔 Alertas</legend>
+        <legend>Alertas</legend>
         <label class="check-label"><input type="checkbox" name="alert_enabled" ${v.alert_enabled ? "checked" : ""} /> Ativar alertas de queda/recuperação</label>
         <label><span class="label-head">Email para alertas <span class="muted">(separados por vírgula; requer Email Service configurado)</span></span>
           <input name="alert_email" type="text" value="${esc(v.alert_email ?? "")}" placeholder="ops@empresa.com" /></label>
@@ -469,7 +469,7 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
     </section>
 
     <section class="card">
-      <h2>🔐 Segurança da conta</h2>
+      <h2>Segurança da conta</h2>
       <form id="change-password-form" class="form">
         <label>Senha atual<input type="password" name="current_password" required autocomplete="current-password" minlength="8" /></label>
         <label>Nova senha (mín. 8 caracteres)<input type="password" name="new_password" required autocomplete="new-password" minlength="8" /></label>
@@ -479,7 +479,7 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
         <p class="muted small">Ao trocar, todas as sessões e a API key são invalidadas — entre de novo com a nova senha e gere uma nova chave se precisar.</p>
       </form>
       <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
-        <h2 style="color:var(--red)">⚠ Excluir conta</h2>
+        <h2 style="color:var(--red)">Excluir conta</h2>
         <p class="muted small">Apaga sua conta, projetos, monitores, históricos e alertas. Não há como desfazer.</p>
         <form id="delete-account-form" class="form">
           <label>Confirme com sua senha<input type="password" name="password" required autocomplete="current-password" /></label>
@@ -490,7 +490,7 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
     </section>
 
     <section class="card">
-      <h2>🛠️ Janelas de manutenção</h2>
+      <h2>Janelas de manutenção</h2>
       <p class="muted">Durante a janela, checks do alvo são pulados — sem incidentes nem alertas falsos.</p>
       <form id="maintenance-form" class="form">
         <label>Título<input name="title" required maxlength="160" placeholder="Deploy / migração" /></label>

@@ -58,8 +58,8 @@ export function drawResponseChart(
   g.lineTo(x(0), padT + plotH);
   g.closePath();
   const grad = g.createLinearGradient(0, padT, 0, padT + plotH);
-  grad.addColorStop(0, "rgba(56,189,248,0.20)");
-  grad.addColorStop(1, "rgba(56,189,248,0.01)");
+  grad.addColorStop(0, "rgba(148,163,184,0.13)");
+  grad.addColorStop(1, "rgba(148,163,184,0.01)");
   g.fillStyle = grad;
   g.fill();
 
