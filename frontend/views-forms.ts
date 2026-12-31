@@ -1,4 +1,4 @@
-import { api, esc, fmtDate, logout, setAccessToken } from "./api";
+import { api, downloadCsv, esc, fmtDate, logout, setAccessToken } from "./api";
 import { formatHeaderLines, parseHeaderLines } from "../src/headers";
 import { appShell as shell, navigate, toast } from "./views-public";
 
@@ -335,6 +335,7 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
           <code class="copy-box">${esc(`${origin}/status/${p.public_token}`)}</code>
           <button class="btn btn-ghost btn-sm" data-copy="${esc(`${origin}/status/${p.public_token}`)}" type="button">Copiar</button>
           <a class="btn btn-ghost btn-sm" href="/status/${esc(p.public_token)}">Abrir</a>
+        <a class="btn btn-ghost btn-sm" href="/status/${esc(p.public_token)}/tv" target="_blank" rel="noopener">Modo TV</a>
         </div>
         <form class="project-edit form" data-edit-project="${p.id}" hidden>
           <div class="form-row">
@@ -352,6 +353,7 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
           <button class="btn btn-ghost btn-sm" data-edit-toggle="${p.id}" type="button">Editar nome/descrição</button>
           <button class="btn btn-ghost btn-sm" data-toggle-public="${p.id}" type="button">${p.is_public ? "Tornar privada" : "Tornar pública"}</button>
           <button class="btn btn-ghost btn-sm" data-rotate="${p.id}" type="button">Rotacionar token</button>
+          <button class="btn btn-ghost btn-sm" data-report-project="${p.id}" type="button">Relatório SLA (CSV)</button>
           <button class="btn btn-danger btn-sm" data-delete-project="${p.id}" type="button">Excluir projeto</button>
         </div>
       </section>`).join("")}
@@ -430,6 +432,15 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
       await api(`/projects/${encodeURIComponent(btn.dataset.rotate!)}/status-page/rotate-token`, "POST", {});
       toast("Token rotacionado");
       await renderProjects(root, me);
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-report-project]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await downloadCsv(`/projects/${encodeURIComponent(btn.dataset.reportProject!)}/report.csv?days=30`, "pingtron-sla-projeto-30d.csv");
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "Erro ao gerar relatório", "err");
+      }
     });
   });
   root.querySelectorAll<HTMLElement>("[data-delete-project]").forEach((btn) => {

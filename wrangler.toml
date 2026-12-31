@@ -26,12 +26,15 @@ ENVIRONMENT = "production"
 PASSWORD_PBKDF2_ITERATIONS = "100000"
 CHECK_RETENTION_DAYS = "90"
 MAX_MONITORS_PER_USER = "50"
+# Sender for transactional/alert email — must be on a domain with Email
+# Sending enabled in this account (wrangler secret/var override allowed).
+EMAIL_FROM = "alerts@pingtron.dev"
 
 [observability]
 enabled = true
 
-# Optional email alerts (Cloudflare Email Service). Uncomment after enabling
-# Email Sending on a zone and creating the binding; alerts degrade to log-only without it.
-# [[send_email]]
-# name = "EMAIL"
-# remote = true
+# Email alerts (Cloudflare Email Service). Requires Email Sending enabled on
+# a zone in this account; without a verified zone, sends degrade to log-only.
+[[send_email]]
+name = "EMAIL"
+remote = true

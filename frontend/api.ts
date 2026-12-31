@@ -49,6 +49,28 @@ export async function logout(): Promise<void> {
   accessToken = null;
 }
 
+/** Downloads an authenticated CSV report (blob) — api() only parses JSON. */
+export async function downloadCsv(path: string, filename: string): Promise<void> {
+  if (!accessToken) await ensureSession();
+  const headers: Record<string, string> = {};
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  let res = await fetch(`${API}${path}`, { headers, credentials: "same-origin" });
+  if (res.status === 401 && (await tryRefresh())) {
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    res = await fetch(`${API}${path}`, { headers, credentials: "same-origin" });
+  }
+  if (!res.ok) throw new Error(`Erro ${res.status} ao gerar o relatório`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 interface ApiOptions {
   auth?: boolean;
   raw?: boolean;

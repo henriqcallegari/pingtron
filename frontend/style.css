@@ -1106,6 +1106,33 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 /* ========= CHART ========= */
 .chart { width: 100%; display: block; }
 
+/* ========= MODO TV (mural de NOC sobre a status page) ========= */
+.tv-wall { min-height: 100vh; padding: 1.6rem 2rem 2rem; max-width: 1920px; margin: 0 auto; }
+.tv-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; flex-wrap: wrap;
+  padding-bottom: 1.1rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border);
+}
+.tv-title { display: flex; align-items: center; gap: 1.1rem; min-width: 0; }
+.tv-title h1 { font-size: 2rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+.tv-head-right { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.tv-head-right .pill-lg { font-size: 1rem; padding: 0.5rem 1.2rem; }
+.tv-clock { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.02em; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.tv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.9rem; margin-bottom: 1.25rem; }
+.tv-kpis .stat-value { font-size: 2.6rem; }
+.tv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(500px, 100%), 1fr)); gap: 1rem; }
+.tv-card { padding: 1.3rem 1.5rem; }
+.tv-card.tv-down { border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.06); }
+.tv-name { font-size: 1.35rem; letter-spacing: -0.015em; }
+.tv-card .timeline .tl { height: 30px; }
+.tv-meta { font-size: 1rem; gap: 1.5rem; }
+.tv-foot { margin-top: 1.25rem; font-size: 0.85rem; text-align: right; }
+@media (max-width: 760px) {
+  .tv-wall { padding: 1rem 0.9rem 1.5rem; }
+  .tv-title h1 { font-size: 1.45rem; }
+  .tv-clock { font-size: 1.2rem; }
+  .tv-kpis .stat-value { font-size: 2rem; }
+}
+
 /* ========= TELÃO NOC — escala pra leitura à distância (≥1600px) ========= */
 @media (min-width: 1600px) {
   html { font-size: 17px; }

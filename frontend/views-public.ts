@@ -260,10 +260,88 @@ function timelineBars(values: unknown): string {
   return html;
 }
 
-export async function renderPublicStatus(root: HTMLElement, token: string): Promise<void> {
+/** Modo TV: mural fullscreen pra telão de NOC — KPIs grandes, relógio, sem chrome. */
+function renderTvWall(root: HTMLElement, token: string, data: any): void {
+  const down = data.monitors.filter((m: any) => m.status === false).length;
+  const up = data.monitors.filter((m: any) => m.status === true).length;
+  const avgUptime = data.monitors.length
+    ? data.monitors.reduce((s: number, m: any) => s + Number(m.uptime_30d ?? 0), 0) / data.monitors.length
+    : 0;
+  const overallLabel =
+    data.status_global === "all_operational"
+      ? "Todos os sistemas operacionais"
+      : data.status_global === "issues_detected"
+        ? "Problemas detectados"
+        : "Sem dados ainda";
+  const overallClass = data.status_global === "all_operational" ? "pill-up" : data.status_global === "issues_detected" ? "pill-down" : "pill-none";
+  root.innerHTML = `
+    <main class="tv-wall">
+      <header class="tv-head">
+        <div class="tv-title">${logo(40)}<h1>${esc(data.project.name)}</h1></div>
+        <div class="tv-head-right">
+          <span class="mono tv-clock" id="tv-clock"></span>
+          <span class="pill ${overallClass} pill-lg">${esc(overallLabel)}</span>
+          <a class="btn btn-ghost btn-sm" href="/status/${encodeURIComponent(token)}">Sair do modo TV</a>
+        </div>
+      </header>
+      <div class="tv-kpis">
+        <div class="card stat green"><span class="stat-label">Online</span><strong class="stat-value">${up}</strong></div>
+        <div class="card stat ${down ? "red" : ""}"><span class="stat-label">Offline</span><strong class="stat-value">${down}</strong></div>
+        <div class="card stat"><span class="stat-label">Total de monitores</span><strong class="stat-value">${data.total_monitors}</strong></div>
+        <div class="card stat"><span class="stat-label">Uptime médio 30d</span><strong class="stat-value">${avgUptime.toFixed(2)}%</strong></div>
+        <div class="card stat"><span class="stat-label">Última atualização</span><strong class="stat-value small-v">${fmtDate(data.last_update_at)}</strong></div>
+      </div>
+      <div class="tv-grid">
+        ${data.monitors
+          .map(
+            (m: any) => `
+          <section class="card tv-card ${m.status === false ? "tv-down" : ""}">
+            <div class="monitor-head">
+              <div>
+                <strong class="tv-name">${esc(m.name)}</strong>
+                <div class="mono muted">${esc(m.target || m.url || "")}</div>
+              </div>
+              <span class="pill ${m.status ? "pill-up" : m.status === false ? "pill-down" : "pill-none"} pill-lg">${m.status ? "Up" : m.status === false ? "Down" : "Sem dados"}</span>
+            </div>
+            <div class="timeline" role="img" aria-label="Disponibilidade nas últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
+            <div class="timeline-axis"><span>−24h</span><span>agora</span></div>
+            <div class="monitor-meta tv-meta">
+              <span>Uptime 30d: <strong>${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></span>
+              <span>SLA mês: <strong>${Number(m.sla ?? m.sla_30d ?? 100).toFixed(2)}%</strong></span>
+              <span>Resp. média: <strong>${m.avg_response_ms ?? m.response ?? 0}ms</strong></span>
+              <span>Último check: <strong>${fmtDate(m.last_checked_at)}</strong></span>
+            </div>
+          </section>`,
+          )
+          .join("")}
+        ${data.monitors.length === 0 ? `<div class="card"><p class="muted">Nenhum monitor neste projeto ainda.</p></div>` : ""}
+      </div>
+      <footer class="tv-foot muted">Pingtron · atualizado ${fmtDate(data.generated_at)} · refresh automático 30s</footer>
+    </main>`;
+  const clock = root.querySelector<HTMLElement>("#tv-clock");
+  const tick = () => {
+    if (!clock || !document.body.contains(clock)) { clearInterval(iv); return; }
+    clock.textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  };
+  const iv = setInterval(tick, 1000);
+  tick();
+}
+
+export async function renderPublicStatus(root: HTMLElement, token: string, tv = false): Promise<void> {
   root.innerHTML = `<main class="auth-wrap"><p class="muted">Carregando status…</p></main>`;
   try {
     const data = await api(`/public/projects/${encodeURIComponent(token)}`, "GET", undefined, { auth: false });
+    if (tv) {
+      renderTvWall(root, token, data);
+      // Auto-refresh do mural; para sozinho quando o usuário navega pra outra tela.
+      const iv = setInterval(() => {
+        if (!document.body.contains(root.querySelector(".tv-wall"))) { clearInterval(iv); return; }
+        void api(`/public/projects/${encodeURIComponent(token)}`, "GET", undefined, { auth: false })
+          .then((fresh) => renderTvWall(root, token, fresh))
+          .catch(() => undefined);
+      }, 30_000);
+      return;
+    }
     const overallLabel =
       data.status_global === "all_operational"
         ? "Todos os sistemas operacionais"

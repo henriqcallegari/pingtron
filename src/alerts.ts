@@ -83,7 +83,7 @@ async function sendEmail(env: Env, monitor: MonitorRow, message: string): Promis
     const mod = (await import(/* @vite-ignore */ "cloudflare:email")) as unknown as {
       EmailMessage: new (from: string, to: string, raw: string) => unknown;
     };
-    const from = "alerts@pingtron.dev";
+    const from = env.EMAIL_FROM || "alerts@pingtron.dev";
     for (const to of recipients) {
       const raw = [
         `From: Pingtron <${from}>`,

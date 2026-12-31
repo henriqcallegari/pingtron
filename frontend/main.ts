@@ -9,9 +9,9 @@ async function route(): Promise<void> {
   const path = window.location.pathname;
 
   // Intercept SPA links (plain <a href="/...">) without full reloads.
-  const statusMatch = /^\/status\/([^/]+)$/.exec(path);
+  const statusMatch = /^\/status\/([^/]+?)(\/tv)?$/.exec(path);
   if (statusMatch) {
-    await renderPublicStatus(root, decodeURIComponent(statusMatch[1]!));
+    await renderPublicStatus(root, decodeURIComponent(statusMatch[1]!), statusMatch[2] === "/tv");
     return;
   }
   if (path === "/" || path === "") {

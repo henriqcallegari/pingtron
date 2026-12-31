@@ -8,6 +8,7 @@ import * as monitorRoutes from "./routes/monitors";
 import * as projectRoutes from "./routes/projects";
 import * as publicRoutes from "./routes/public";
 import * as maintenanceRoutes from "./routes/maintenance";
+import * as reportRoutes from "./routes/reports";
 
 interface Route {
   method: string;
@@ -73,6 +74,8 @@ on("GET", "/api/v1/monitors/:id/incidents/summary", monitorRoutes.incidentsSumma
 on("GET", "/api/v1/monitors/:id/heartbeat-info", monitorRoutes.heartbeatInfo, true);
 on("POST", "/api/v1/monitors/:id/heartbeat/rotate-token", monitorRoutes.rotateHeartbeatToken, true);
 on("GET", "/api/v1/monitors/:id/alert-deliveries", monitorRoutes.listAlertDeliveries, true);
+on("GET", "/api/v1/monitors/:id/report.csv", reportRoutes.monitorReportCsv, true);
+on("GET", "/api/v1/projects/:id/report.csv", reportRoutes.projectReportCsv, true);
 
 // maintenance windows
 on("GET", "/api/v1/maintenance", maintenanceRoutes.listMaintenance, true);

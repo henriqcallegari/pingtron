@@ -8,6 +8,7 @@ export interface Env {
   CHECK_RETENTION_DAYS?: string;
   MAX_MONITORS_PER_USER?: string;
   CRON_SECRET?: string;
+  EMAIL_FROM?: string;
   // Cloudflare Email Service binding (optional, see wrangler.toml). Typed loosely
   // on purpose: the binding only exists when configured, and code feature-checks it.
   EMAIL?: { send(message: unknown): Promise<void> };

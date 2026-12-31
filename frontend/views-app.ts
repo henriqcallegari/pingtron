@@ -1,4 +1,4 @@
-import { api, ensureSession, esc, fmtAgo, fmtDate, isLoggedIn, logout, relativeDate } from "./api";
+import { api, downloadCsv, ensureSession, esc, fmtAgo, fmtDate, isLoggedIn, logout, relativeDate } from "./api";
 import { drawResponseChart } from "./charts";
 import { appShell, navigate, toast } from "./views-public";
 import { renderMonitorForm, renderProjects, renderSettings } from "./views-forms";
@@ -125,6 +125,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
         <button class="btn btn-ghost" id="check-now-btn" type="button" ${m.type === "heartbeat" ? "disabled" : ""}><span class="btn-icon" aria-hidden="true">▶</span>Verificar agora</button>
         ${m.is_paused ? `<button class="btn btn-primary" id="resume-btn" type="button">Retomar</button>` : `<button class="btn btn-ghost" id="pause-btn" type="button">Pausar</button>`}
         <a class="btn btn-ghost" href="/app/monitors/${m.id}/edit">Editar</a>
+        <button class="btn btn-ghost" id="report-btn" type="button">Relatório SLA (CSV)</button>
         <button class="btn btn-danger" id="delete-btn" type="button">Excluir</button>
       </div>
     </div>
@@ -218,6 +219,14 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
     drawResponseChart(canvas, []);
   }
 
+  root.querySelector("#report-btn")?.addEventListener("click", async () => {
+    try {
+      await downloadCsv(`/monitors/${encodeURIComponent(id)}/report.csv?days=30`, `pingtron-sla-${id.slice(0, 8)}-30d.csv`);
+      toast("Relatório SLA baixado");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao gerar relatório", "err");
+    }
+  });
   root.querySelector("#check-now-btn")?.addEventListener("click", async () => {
     try {
       toast("Verificando…");

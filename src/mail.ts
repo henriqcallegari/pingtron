@@ -17,7 +17,7 @@ export async function sendTransactionalEmail(
     const mod = (await import(/* @vite-ignore */ "cloudflare:email")) as unknown as {
       EmailMessage: new (from: string, to: string, raw: string) => unknown;
     };
-    const from = "alerts@pingtron.dev";
+    const from = env.EMAIL_FROM || "alerts@pingtron.dev";
     const raw = [
       `From: Pingtron <${from}>`,
       `To: ${to}`,

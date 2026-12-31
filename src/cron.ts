@@ -2,6 +2,7 @@ import { CHECK_CONCURRENCY, CHECKS_PER_RUN_CAP, type Env } from "./env";
 import { nowMs, type MonitorRow } from "./db";
 import { runCheck, type CheckResult } from "./checks";
 import { notify, retryDueDeliveries } from "./alerts";
+import { sendWeeklyReports } from "./routes/reports";
 
 interface MonitorState extends MonitorRow {}
 
@@ -219,6 +220,11 @@ export async function runCleanup(env: Env): Promise<void> {
   await env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)")
     .bind(nowMs(), nowMs() - 7 * 24 * 60 * 60 * 1000)
     .run();
+
+  // Segunda-feira: relatório semanal de SLA por email (log-only sem binding).
+  if (new Date().getUTCDay() === 1) {
+    await sendWeeklyReports(env).catch((err) => console.error("relatório semanal falhou", err));
+  }
 
   // Entregas de alerta antigas (enviadas ou esgotadas) saem da fila de log.
   for (let i = 0; i < 10; i++) {
