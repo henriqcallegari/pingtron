@@ -3,7 +3,7 @@ import type { MonitorRow } from "./db";
 import { parseHeadersLenient } from "./headers";
 
 export type AlertEvent = "down" | "recovered" | "slow" | "slow_recovered" | "reminder";
-export type AlertChannel = "slack" | "discord" | "telegram" | "webhook" | "email";
+export type AlertChannel = "slack" | "discord" | "telegram" | "webhook" | "email" | "pagerduty";
 
 /** Máx. tentativas por entrega (1 inicial + retries agendados no cron). */
 export const MAX_ALERT_ATTEMPTS = 5;
@@ -156,6 +156,18 @@ function channelPayloads(
     });
   }
   if (monitor.alert_email) out.push({ channel: "email", payload: { message } });
+  if (monitor.pagerduty_routing_key) {
+    // Routing key is re-read from the monitor at send time (never queued).
+    out.push({
+      channel: "pagerduty",
+      payload: {
+        event_action: event === "recovered" || event === "slow_recovered" ? "resolve" : "trigger",
+        severity: event === "slow" ? "warning" : "critical",
+        dedup_key: `pingtron-${monitor.id}`,
+        summary: message.split("\n")[0] ?? message,
+      },
+    });
+  }
   return out;
 }
 
@@ -211,6 +223,31 @@ export async function sendDelivery(
       return postJson(monitor.webhook_url, payload, parseHeaders(monitor.webhook_headers_json), fetchFn);
     case "email":
       return deps.sendEmailFn ? deps.sendEmailFn(env, monitor, message) : sendEmail(env, monitor, message);
+    case "pagerduty": {
+      if (!monitor.pagerduty_routing_key) return { ok: false, error: "PagerDuty não configurado (routing key ausente)" };
+      return postJson(
+        "https://events.pagerduty.com/v2/enqueue",
+        {
+          routing_key: monitor.pagerduty_routing_key,
+          event_action: typeof payload.event_action === "string" ? payload.event_action : "trigger",
+          dedup_key: typeof payload.dedup_key === "string" ? payload.dedup_key : `pingtron-${monitor.id}`,
+          payload: {
+            summary: typeof payload.summary === "string" ? payload.summary : message.split("\n")[0] ?? message,
+            severity: typeof payload.severity === "string" ? payload.severity : "critical",
+            source: "Pingtron",
+            component: monitor.name,
+            custom_details: {
+              monitor_id: monitor.id,
+              type: monitor.type,
+              target: monitor.target,
+              response_time_ms: monitor.last_response_time_ms,
+            },
+          },
+        },
+        {},
+        fetchFn,
+      );
+    }
     default:
       return { ok: false, error: "canal desconhecido" };
   }

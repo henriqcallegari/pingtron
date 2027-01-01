@@ -136,11 +136,42 @@ export function renderLogin(root: HTMLElement): void {
     const errBox = root.querySelector<HTMLElement>("#auth-error")!;
     try {
       const data = await api("/auth/login", "POST", { email, password }, { auth: false });
+      if (data.requires_totp && data.mfa_token) {
+        renderTotpStep(root, data.mfa_token);
+        return;
+      }
       setAccessToken(data.access_token);
       navigate("/app");
     } catch (err) {
       errBox.hidden = false;
       errBox.textContent = err instanceof Error ? err.message : "Erro ao entrar";
+    }
+  });
+}
+
+function renderTotpStep(root: HTMLElement, mfaToken: string): void {
+  root.innerHTML = authShell(
+    "Verificação em duas etapas",
+    "Digite o código de 6 dígitos do seu autenticador (ou um código de backup).",
+    `<form id="totp-form" class="form">
+       <label>Código<input type="text" name="code" required autocomplete="one-time-code" inputmode="text" placeholder="123456" /></label>
+       <button class="btn btn-primary btn-block" type="submit">Confirmar e entrar</button>
+       <p class="muted center"><a href="/login">Voltar</a></p>
+     </form>`,
+  );
+  root.querySelector<HTMLInputElement>('input[name="code"]')?.focus();
+  root.querySelector<HTMLFormElement>("#totp-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const code = (form.elements.namedItem("code") as HTMLInputElement).value;
+    const errBox = root.querySelector<HTMLElement>("#auth-error")!;
+    try {
+      const data = await api("/auth/login/totp", "POST", { mfa_token: mfaToken, code }, { auth: false });
+      setAccessToken(data.access_token);
+      navigate("/app");
+    } catch (err) {
+      errBox.hidden = false;
+      errBox.textContent = err instanceof Error ? err.message : "Código inválido";
     }
   });
 }

@@ -233,6 +233,25 @@ export async function consumeEmailVerification(env: Env, rawToken: string): Prom
   return row.user_id;
 }
 
+// ---------- TOTP secret at rest (AES-GCM, key derived from JWT_SECRET) ----------
+async function totpKey(env: Env): Promise<CryptoKey> {
+  const material = await crypto.subtle.digest("SHA-256", enc.encode(`Pingtron/TOTP/v1:${jwtSecret(env)}`));
+  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+export async function encryptTotpSecret(env: Env, secretBase32: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await totpKey(env), enc.encode(secretBase32));
+  return `v1.${b64urlEncode(iv)}.${b64urlEncode(new Uint8Array(ct))}`;
+}
+
+export async function decryptTotpSecret(env: Env, stored: string): Promise<string> {
+  const [version, ivB64, ctB64] = stored.split(".");
+  if (version !== "v1" || !ivB64 || !ctB64) throw new Error("segredo TOTP inválido");
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64urlDecode(ivB64) as BufferSource }, await totpKey(env), b64urlDecode(ctB64) as BufferSource);
+  return dec.decode(pt);
+}
+
 /** Invalida access tokens já emitidos (incrementa token_version). */
 export async function bumpTokenVersion(env: Env, userId: string): Promise<number> {
   const row = await env.DB.prepare("SELECT token_version FROM users WHERE id = ?")

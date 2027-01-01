@@ -8,6 +8,8 @@ export interface UserRow {
   api_key_prefix: string | null;
   token_version: number;
   email_verified_at: number | null;
+  totp_secret: string | null;
+  totp_enabled_at: number | null;
   created_at: number;
 }
 
@@ -69,6 +71,7 @@ export interface MonitorRow {
   discord_webhook_url: string | null;
   telegram_chat_id: string | null;
   webhook_url: string | null;
+  pagerduty_routing_key: string | null;
   webhook_headers_json: string;
   created_at: number;
   updated_at: number;
@@ -163,6 +166,7 @@ export function monitorOut(m: MonitorRow, extra: Record<string, unknown> = {}): 
       discord: !!m.discord_webhook_url,
       telegram: !!m.telegram_chat_id,
       webhook: !!m.webhook_url,
+      pagerduty: !!m.pagerduty_routing_key,
       email: !!m.alert_email,
     },
     created_at: new Date(m.created_at).toISOString(),

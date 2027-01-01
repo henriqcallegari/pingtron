@@ -1,5 +1,6 @@
-import { HttpError, jwtSecret, maxMonitors } from "../env";
-import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumeEmailVerification, consumePasswordReset, generateApiKey, hashPassword, issueEmailVerification, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { HttpError, jwtSecret, maxMonitors, type Env } from "../env";
+import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumeEmailVerification, consumePasswordReset, decryptTotpSecret, encryptTotpSecret, generateApiKey, hashPassword, issueEmailVerification, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, sha256Hex, signJwt, verifyJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { generateBackupCodes, generateTotpSecret, normalizeBackupCode, otpauthUri, verifyTotp } from "../totp";
 import { newId, nowMs } from "../db";
 import { json, obj, optString, reqString, type Ctx, type Handler } from "../http";
 import { sendTransactionalEmail } from "../mail";
@@ -83,8 +84,112 @@ export const login: Handler = async (ctx) => {
       .run();
   }
 
+  // Second factor: password OK isn't enough — hand back a short-lived
+  // MFA token; the session is only issued after the TOTP/backup code check.
+  if (user.totp_enabled_at && user.totp_secret) {
+    const mfaToken = await signJwt({ sub: user.id as string, purpose: "mfa", tv: Number(user.token_version ?? 0) }, jwtSecret(ctx.env), 300);
+    return json({ requires_totp: true, mfa_token: mfaToken });
+  }
+
   const session = await issueSession(ctx, user.id as string);
   return json({ access_token: session.access, user: { id: user.id, email: user.email, email_verified: !!user.email_verified_at } }, 200, session.headers);
+};
+
+async function consumeBackupCode(env: Env, userId: string, code: string): Promise<boolean> {
+  const normalized = normalizeBackupCode(code);
+  if (normalized.length < 6) return false;
+  const hash = await sha256Hex(normalized);
+  const row = await env.DB.prepare("SELECT code_hash FROM totp_backup_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL")
+    .bind(userId, hash)
+    .first<{ code_hash: string }>();
+  if (!row) return false;
+  await env.DB.prepare("UPDATE totp_backup_codes SET used_at = ? WHERE user_id = ? AND code_hash = ?")
+    .bind(nowMs(), userId, hash)
+    .run();
+  return true;
+}
+
+async function checkSecondFactor(env: Env, user: any, code: string): Promise<boolean> {
+  if (!user.totp_secret) return false;
+  if (/^\d{6}$/.test(code.replace(/\s+/g, ""))) {
+    try {
+      return await verifyTotp(await decryptTotpSecret(env, user.totp_secret), code);
+    } catch {
+      return false;
+    }
+  }
+  return consumeBackupCode(env, user.id as string, code);
+}
+
+/** Second step of login for 2FA users: MFA token + TOTP/backup code → session. */
+export const loginTotp: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const mfaToken = reqString(body, "mfa_token", 2000);
+  const code = reqString(body, "code", 32);
+  const payload = await verifyJwt(mfaToken, jwtSecret(ctx.env));
+  if (!payload || payload.purpose !== "mfa" || typeof payload.sub !== "string") {
+    throw new HttpError(401, "Sessão de autenticação expirada. Faça login novamente.", "invalid_token");
+  }
+  const user = await loadUser(ctx.env, payload.sub);
+  if (!user.totp_enabled_at || !(await checkSecondFactor(ctx.env, user, code))) {
+    throw new HttpError(401, "Código inválido", "invalid_totp");
+  }
+  const session = await issueSession(ctx, user.id);
+  return json({ access_token: session.access, user: { id: user.id, email: user.email, email_verified: !!user.email_verified_at } }, 200, session.headers);
+};
+
+/** Starts 2FA setup: stores a pending (not yet enabled) encrypted secret. */
+export const setupTotp: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const user = await loadUser(ctx.env, ctx.userId!);
+  if (user.totp_enabled_at) return json({ enabled: true });
+  const secret = generateTotpSecret();
+  const encrypted = await encryptTotpSecret(ctx.env, secret);
+  await ctx.env.DB.prepare("UPDATE users SET totp_secret = ? WHERE id = ?").bind(encrypted, user.id).run();
+  const backupCodes = generateBackupCodes(8);
+  await ctx.env.DB.prepare("DELETE FROM totp_backup_codes WHERE user_id = ?").bind(user.id).run();
+  for (const code of backupCodes) {
+    await ctx.env.DB.prepare("INSERT INTO totp_backup_codes (user_id, code_hash, used_at, created_at) VALUES (?, ?, NULL, ?)")
+      .bind(user.id, await sha256Hex(normalizeBackupCode(code)), nowMs())
+      .run();
+  }
+  return json({ enabled: false, secret, otpauth_uri: otpauthUri(secret, user.email), backup_codes: backupCodes });
+};
+
+/** Confirms setup with a live code; only then is 2FA enforced at login. */
+export const enableTotp: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const code = reqString(obj(ctx.body), "code", 32);
+  const user = await loadUser(ctx.env, ctx.userId!);
+  if (!user.totp_secret) throw new HttpError(400, "Inicie a configuração do 2FA primeiro", "validation");
+  let secret: string;
+  try {
+    secret = await decryptTotpSecret(ctx.env, user.totp_secret);
+  } catch {
+    throw new HttpError(500, "Segredo 2FA inválido. Refaça a configuração.", "totp_secret_invalid");
+  }
+  if (!(await verifyTotp(secret, code))) throw new HttpError(401, "Código inválido", "invalid_totp");
+  await ctx.env.DB.prepare("UPDATE users SET totp_enabled_at = ? WHERE id = ?").bind(nowMs(), user.id).run();
+  return json({ ok: true, enabled: true });
+};
+
+/** Disables 2FA (requires current password + a valid code when enabled). */
+export const disableTotp: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const password = reqString(body, "password", 200);
+  const user = await loadUser(ctx.env, ctx.userId!);
+  if (!(await verifyPassword(password, user.password_hash))) {
+    throw new HttpError(401, "Senha inválida", "invalid_credentials");
+  }
+  if (user.totp_enabled_at) {
+    const code = typeof body.code === "string" ? body.code : "";
+    if (!(await checkSecondFactor(ctx.env, user, code))) throw new HttpError(401, "Código inválido", "invalid_totp");
+  }
+  await ctx.env.DB.prepare("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL WHERE id = ?").bind(user.id).run();
+  await ctx.env.DB.prepare("DELETE FROM totp_backup_codes WHERE user_id = ?").bind(user.id).run();
+  return json({ ok: true, enabled: false });
 };
 
 export const refresh: Handler = async (ctx) => {
@@ -119,6 +224,7 @@ export const me: Handler = async (ctx) => {
     has_api_key: !!user.api_key_hash,
     email_verified: !!user.email_verified_at,
     email_verified_at: user.email_verified_at ? new Date(user.email_verified_at).toISOString() : null,
+    two_factor_enabled: !!user.totp_enabled_at,
   });
 };
 

@@ -162,6 +162,8 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
           <input name="telegram_chat_id" type="text" value="${esc(v.telegram_chat_id ?? "")}" placeholder="-1001234567890" /></label>
         <label><span class="label-head">Webhook genérico (POST JSON) ${v.alerts_configured?.webhook ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted">(deixe vazio/edite só se for trocar)</span></span>
           <input name="webhook_url" type="url" autocomplete="new-password" placeholder="https://seu-sistema.com/hooks/pingtron" /></label>
+        <label><span class="label-head">PagerDuty — routing key (Events API v2) ${v.alerts_configured?.pagerduty ? '<span class="pill pill-up">configurado</span>' : ""}<span class="muted">(Services → Integrations → Events API)</span></span>
+          <input name="pagerduty_routing_key" type="password" autocomplete="new-password" placeholder="chave de integração do serviço" /></label>
         <p class="muted small">URLs de webhook são segredos: nunca são exibidas de volta pela API. Para remover um canal na edição, limpe o campo e salve com o campo explicitamente vazio via API.</p>
       </fieldset>
 
@@ -304,6 +306,8 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
     if (discord) payload.discord_webhook_url = discord;
     const webhook = get("webhook_url");
     if (webhook) payload.webhook_url = webhook;
+    const pdKey = get("pagerduty_routing_key");
+    if (pdKey) payload.pagerduty_routing_key = pdKey;
 
     try {
       const saved = isEdit
@@ -488,6 +492,19 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
         <code class="copy-box">Authorization: Bearer ptk_…</code>
         <button class="btn btn-danger btn-sm" id="rotate-key-btn" type="button">Rotacionar API key</button>
       </div>
+      <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
+        <p><strong>Autenticação em duas etapas (2FA)</strong> — ${me.two_factor_enabled ? '<span class="pill pill-up">ativa</span>' : '<span class="pill pill-none">desativada</span>'}</p>
+        ${me.two_factor_enabled
+          ? `<button class="btn btn-ghost btn-sm" id="totp-disable-toggle" type="button">Desativar 2FA</button>
+             <form id="totp-disable-form" class="form" hidden style="margin-top:.8rem">
+               <label>Senha atual<input type="password" name="password" required autocomplete="current-password" /></label>
+               <label>Código do autenticador ou de backup<input type="text" name="code" required autocomplete="one-time-code" placeholder="123456" /></label>
+               <button class="btn btn-danger" type="submit">Desativar 2FA</button>
+             </form>`
+          : `<p class="muted small">Ative para exigir um código do autenticador (Google/Microsoft Authenticator etc.) além da senha no login.</p>
+             <button class="btn btn-ghost btn-sm" id="totp-setup-btn" type="button">Configurar 2FA</button>
+             <div id="totp-setup-box" class="api-key-box" hidden style="margin-top:.8rem"></div>`}
+      </div>
       <div id="new-key-box" hidden class="api-key-box"></div>
       <p class="muted small">Use a API key para integrar o Pingtron aos seus sistemas (mesmos endpoints, sem JWT).</p>
     </section>
@@ -550,6 +567,49 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
       toast("Email de confirmação reenviado. Confira a caixa de entrada (e o spam).");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao reenviar confirmação", "err");
+    }
+  });
+  root.querySelector("#totp-setup-btn")?.addEventListener("click", async () => {
+    try {
+      const data = await api("/me/2fa/setup", "POST", {});
+      const box = root.querySelector<HTMLElement>("#totp-setup-box")!;
+      box.hidden = false;
+      box.innerHTML = `<strong>Escaneie ou digite a chave no seu autenticador:</strong>
+        <code>${esc(data.secret)}</code>
+        <span class="small">URI: ${esc(data.otpauth_uri)}</span>
+        <strong>Códigos de backup (guarde num lugar seguro — uso único):</strong>
+        <code>${esc((data.backup_codes ?? []).join("  "))}</code>
+        <label style="color:inherit">Código de 6 dígitos para confirmar<input type="text" id="totp-confirm-code" autocomplete="one-time-code" placeholder="123456" /></label>
+        <button class="btn btn-primary btn-sm" id="totp-confirm-btn" type="button">Confirmar ativação</button>`;
+      box.querySelector("#totp-confirm-btn")?.addEventListener("click", async () => {
+        const code = (box.querySelector<HTMLInputElement>("#totp-confirm-code")?.value ?? "").trim();
+        try {
+          await api("/me/2fa/enable", "POST", { code });
+          toast("2FA ativado!");
+          await renderSettings(root, me);
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "Código inválido", "err");
+        }
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao iniciar configuração do 2FA", "err");
+    }
+  });
+  root.querySelector("#totp-disable-toggle")?.addEventListener("click", () => {
+    const form = root.querySelector<HTMLFormElement>("#totp-disable-form");
+    if (form) form.hidden = !form.hidden;
+  });
+  root.querySelector<HTMLFormElement>("#totp-disable-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const password = (form.elements.namedItem("password") as HTMLInputElement).value;
+    const code = (form.elements.namedItem("code") as HTMLInputElement).value;
+    try {
+      await api("/me/2fa/disable", "POST", { password, code });
+      toast("2FA desativado");
+      await renderSettings(root, me);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao desativar 2FA", "err");
     }
   });
   root.querySelector("#rotate-key-btn")?.addEventListener("click", async () => {

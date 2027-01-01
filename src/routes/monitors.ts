@@ -70,6 +70,7 @@ interface MonitorInput {
   discord_webhook_url: string | null;
   telegram_chat_id: string | null;
   webhook_url: string | null;
+  pagerduty_routing_key: string | null;
   webhook_headers_json: string;
 }
 
@@ -183,6 +184,7 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     discord_webhook_url: webhook("discord_webhook_url", existing?.discord_webhook_url ?? null),
     telegram_chat_id: webhook("telegram_chat_id", existing?.telegram_chat_id ?? null),
     webhook_url: webhook("webhook_url", existing?.webhook_url ?? null),
+    pagerduty_routing_key: webhook("pagerduty_routing_key", existing?.pagerduty_routing_key ?? null),
     webhook_headers_json: parseHeadersField(body.webhook_headers_json, "webhook header"),
   };
 }
@@ -294,6 +296,7 @@ export const createMonitor: Handler = async (ctx) => {
     discord_webhook_url: input.discord_webhook_url,
     telegram_chat_id: input.telegram_chat_id,
     webhook_url: input.webhook_url,
+    pagerduty_routing_key: input.pagerduty_routing_key,
     webhook_headers_json: input.webhook_headers_json,
     created_at: now,
     updated_at: now,
@@ -307,7 +310,7 @@ export const createMonitor: Handler = async (ctx) => {
     "failure_threshold", "response_threshold_ms", "slow_since", "reminder_minutes", "last_reminder_at",
     "failure_count", "is_down", "down_since", "last_status", "last_response_time_ms", "last_status_code",
     "last_error", "last_checked_at", "next_check_at", "last_heartbeat_at", "public_token", "alert_enabled", "alert_email",
-    "slack_webhook_url", "discord_webhook_url", "telegram_chat_id", "webhook_url", "webhook_headers_json", "created_at", "updated_at", "tags",
+    "slack_webhook_url", "discord_webhook_url", "telegram_chat_id", "webhook_url", "webhook_headers_json", "created_at", "updated_at", "tags", "pagerduty_routing_key",
   ];
   const values: unknown[] = [
     row.id, row.user_id, row.project_id, row.name, row.type, row.target, row.interval_seconds, row.timeout_seconds, 0,
@@ -316,7 +319,7 @@ export const createMonitor: Handler = async (ctx) => {
     row.heartbeat_grace_seconds, row.heartbeat_token, row.expiry_threshold_days, row.failure_threshold,
     row.response_threshold_ms, null, row.reminder_minutes, null, 0, 0, null, null, null, null, null, null,
     row.next_check_at, null, row.public_token, row.alert_enabled, row.alert_email, row.slack_webhook_url,
-    row.discord_webhook_url, row.telegram_chat_id, row.webhook_url, row.webhook_headers_json, row.created_at, row.updated_at, row.tags,
+    row.discord_webhook_url, row.telegram_chat_id, row.webhook_url, row.webhook_headers_json, row.created_at, row.updated_at, row.tags, row.pagerduty_routing_key,
   ];
   if (columns.length !== values.length) throw new HttpError(500, "Monitor insert mismatch (internal)");
   await ctx.env.DB.prepare(
@@ -352,7 +355,7 @@ export const updateMonitor: Handler = async (ctx) => {
        project_id = ?, http_method = ?, headers_json = ?, body_text = ?, expected_status_min = ?, expected_status_max = ?,
        keyword = ?, keyword_negated = ?, keyword_case_sensitive = ?, port = ?, dns_record_type = ?,
        heartbeat_period_seconds = ?, heartbeat_grace_seconds = ?, expiry_threshold_days = ?, failure_threshold = ?,
-       response_threshold_ms = ?, reminder_minutes = ?, tags = ?, alert_enabled = ?,
+       response_threshold_ms = ?, reminder_minutes = ?, tags = ?, pagerduty_routing_key = ?, alert_enabled = ?,
        alert_email = ?, slack_webhook_url = ?, discord_webhook_url = ?, telegram_chat_id = ?, webhook_url = ?,
        webhook_headers_json = ?, updated_at = ? WHERE id = ?`,
   )
@@ -361,7 +364,7 @@ export const updateMonitor: Handler = async (ctx) => {
       input.http_method, input.headers_json, input.body_text, input.expected_status_min, input.expected_status_max,
       input.keyword, input.keyword_negated, input.keyword_case_sensitive, input.port, input.dns_record_type,
       input.heartbeat_period_seconds, input.heartbeat_grace_seconds, input.expiry_threshold_days, input.failure_threshold,
-      input.response_threshold_ms, input.reminder_minutes, input.tags, input.alert_enabled,
+      input.response_threshold_ms, input.reminder_minutes, input.tags, input.pagerduty_routing_key, input.alert_enabled,
       input.alert_email, input.slack_webhook_url, input.discord_webhook_url, input.telegram_chat_id, input.webhook_url,
       input.webhook_headers_json, now, existing.id,
     )
@@ -399,7 +402,7 @@ export const cloneMonitor: Handler = async (ctx) => {
        expiry_threshold_days, failure_threshold, response_threshold_ms, slow_since, reminder_minutes, last_reminder_at, tags,
        failure_count, is_down, down_since, last_status, last_response_time_ms, last_status_code, last_error,
        last_checked_at, next_check_at, last_heartbeat_at, public_token, alert_enabled, alert_email,
-       slack_webhook_url, discord_webhook_url, telegram_chat_id, webhook_url, webhook_headers_json, created_at, updated_at)
+       slack_webhook_url, discord_webhook_url, telegram_chat_id, webhook_url, webhook_headers_json, created_at, updated_at, pagerduty_routing_key)
      SELECT
        ?, user_id, project_id, name || ' (cópia)', type, target, interval_seconds, timeout_seconds, 0,
        http_method, headers_json, body_text, expected_status_min, expected_status_max, keyword, keyword_negated,
@@ -407,7 +410,7 @@ export const cloneMonitor: Handler = async (ctx) => {
        expiry_threshold_days, failure_threshold, response_threshold_ms, NULL, reminder_minutes, NULL, tags,
        0, 0, NULL, NULL, NULL, NULL, NULL,
        NULL, ?, NULL, ?, alert_enabled, alert_email,
-       slack_webhook_url, discord_webhook_url, telegram_chat_id, webhook_url, webhook_headers_json, ?, ?
+       slack_webhook_url, discord_webhook_url, telegram_chat_id, webhook_url, webhook_headers_json, ?, ?, pagerduty_routing_key
      FROM monitors WHERE id = ? AND user_id = ?`,
   )
     .bind(id, crypto.randomUUID(), source.type === "heartbeat" ? null : now, crypto.randomUUID(), now, now, source.id, ctx.userId!)
