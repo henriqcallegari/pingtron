@@ -1106,31 +1106,62 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 /* ========= CHART ========= */
 .chart { width: 100%; display: block; }
 
-/* ========= MODO TV (mural de NOC sobre a status page) ========= */
-.tv-wall { min-height: 100vh; padding: 1.6rem 2rem 2rem; max-width: 1920px; margin: 0 auto; }
-.tv-head {
-  display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; flex-wrap: wrap;
-  padding-bottom: 1.1rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border);
+/* ========= MODO TV (mural de NOC — modelo anexo: header enxuto + cards compactos) ========= */
+.tv-wall { min-height: 100vh; padding: 1.8rem 2rem 2rem; max-width: 1920px; margin: 0 auto; }
+.tv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 2rem; flex-wrap: wrap; margin-bottom: 1.6rem; }
+.tv-head-left { display: flex; align-items: flex-start; gap: 0.9rem; min-width: 0; }
+.tv-pulse { flex: none; margin-top: 0.15rem; }
+.tv-pulse.tv-ok { color: var(--green); }
+.tv-pulse.tv-bad { color: var(--red); }
+.tv-pulse.tv-none { color: var(--muted); }
+.tv-head-left h1 { font-size: 2.1rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+.tv-status { display: flex; align-items: center; gap: 0.55rem; margin-top: 0.35rem; font-size: 1.2rem; font-weight: 600; }
+.tv-status.tv-ok { color: var(--green-text); }
+.tv-status.tv-bad { color: var(--red-text); }
+.tv-status.tv-none { color: var(--muted); }
+.tv-status-dot { width: 13px; height: 13px; border-radius: 50%; background: currentColor; flex: none; }
+.tv-status.tv-bad .tv-status-dot { animation: dot-pulse 1.6s ease-in-out infinite; }
+.tv-head-right { text-align: right; }
+.tv-clock { font-size: 2.3rem; font-weight: 700; line-height: 1.1; letter-spacing: 0.01em; color: #fff; font-variant-numeric: tabular-nums; }
+.tv-sub { margin-top: 0.25rem; font-size: 0.9rem; color: var(--muted); }
+.tv-exit { display: inline-block; margin-top: 0.3rem; font-size: 0.75rem; color: var(--text-dim); }
+.tv-exit:hover { color: var(--text-soft); text-decoration: none; }
+.tv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 0.8rem; }
+.tv-card {
+  background:
+    linear-gradient(180deg, rgba(148, 163, 184, 0.05), rgba(148, 163, 184, 0) 45%),
+    var(--card);
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  border-radius: 10px;
+  padding: 0.95rem 1.1rem 1rem;
+  min-width: 0;
 }
-.tv-title { display: flex; align-items: center; gap: 1.1rem; min-width: 0; }
-.tv-title h1 { font-size: 2rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
-.tv-head-right { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
-.tv-head-right .pill-lg { font-size: 1rem; padding: 0.5rem 1.2rem; }
-.tv-clock { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.02em; color: var(--text-soft); font-variant-numeric: tabular-nums; }
-.tv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.9rem; margin-bottom: 1.25rem; }
-.tv-kpis .stat-value { font-size: 2.6rem; }
-.tv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(500px, 100%), 1fr)); gap: 1rem; }
-.tv-card { padding: 1.3rem 1.5rem; }
-.tv-card.tv-down { border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.06); }
-.tv-name { font-size: 1.35rem; letter-spacing: -0.015em; }
-.tv-card .timeline .tl { height: 30px; }
-.tv-meta { font-size: 1rem; gap: 1.5rem; }
-.tv-foot { margin-top: 1.25rem; font-size: 0.85rem; text-align: right; }
+.tv-card.tv-st-down { border-color: rgba(239, 68, 68, 0.65); background: rgba(239, 68, 68, 0.07); }
+.tv-card.tv-st-paused { border-color: var(--border-strong); }
+.tv-card.tv-st-none { border-color: var(--border); }
+.tv-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.55rem; }
+.tv-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); flex: none; }
+.tv-st-down .tv-dot { background: var(--red); box-shadow: 0 0 8px rgba(239, 68, 68, 0.8); animation: dot-pulse 1.6s ease-in-out infinite; }
+.tv-st-paused .tv-dot, .tv-st-none .tv-dot { background: var(--text-dim); box-shadow: none; }
+.tv-state { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.09em; color: var(--green-text); }
+.tv-st-down .tv-state { color: var(--red-text); }
+.tv-st-paused .tv-state, .tv-st-none .tv-state { color: var(--muted); }
+.tv-name { font-size: 1.02rem; font-weight: 700; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-url { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.3rem; font-size: 0.78rem; color: var(--muted); }
+.tv-url svg { flex: none; opacity: 0.75; }
+.tv-url span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-metrics { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; margin-top: 0.85rem; }
+.tv-metrics strong { display: block; margin-top: 0.15rem; font-size: 1.12rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tv-metric-r { text-align: right; }
+.tv-label { display: block; font-size: 0.6rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--text-dim); }
+.tv-up-green { color: var(--green-text); }
+.tv-up-amber { color: var(--amber-text); }
+.tv-up-red { color: var(--red-text); }
 @media (max-width: 760px) {
-  .tv-wall { padding: 1rem 0.9rem 1.5rem; }
-  .tv-title h1 { font-size: 1.45rem; }
-  .tv-clock { font-size: 1.2rem; }
-  .tv-kpis .stat-value { font-size: 2rem; }
+  .tv-wall { padding: 1.1rem 0.9rem 1.5rem; }
+  .tv-head-left h1 { font-size: 1.5rem; }
+  .tv-clock { font-size: 1.5rem; }
+  .tv-status { font-size: 1rem; }
 }
 
 /* ========= TELÃO NOC — escala pra leitura à distância (≥1600px) ========= */

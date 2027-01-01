@@ -260,63 +260,71 @@ function timelineBars(values: unknown): string {
   return html;
 }
 
-/** Modo TV: mural fullscreen pra telão de NOC — KPIs grandes, relógio, sem chrome. */
+/** Modo TV: mural fullscreen pra telão de NOC (modelo: cards compactos,
+ *  relógio grande, status numa linha só). Auto-refresh de 15s. */
+const TV_GLOBE =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></svg>';
+
+function tvUptimeClass(pct: number, isDown: boolean): string {
+  if (isDown || pct < 95) return "tv-up-red";
+  if (pct < 99) return "tv-up-amber";
+  return "tv-up-green";
+}
+
 function renderTvWall(root: HTMLElement, token: string, data: any): void {
-  const down = data.monitors.filter((m: any) => m.status === false).length;
-  const up = data.monitors.filter((m: any) => m.status === true).length;
-  const avgUptime = data.monitors.length
-    ? data.monitors.reduce((s: number, m: any) => s + Number(m.uptime_30d ?? 0), 0) / data.monitors.length
-    : 0;
-  const overallLabel =
-    data.status_global === "all_operational"
-      ? "Todos os sistemas operacionais"
-      : data.status_global === "issues_detected"
-        ? "Problemas detectados"
+  const monitors = [...data.monitors].sort((a: any, b: any) => {
+    const rank = (m: any) => (m.status === false ? 0 : m.is_paused ? 2 : m.status === true ? 1 : 3);
+    return rank(a) - rank(b) || String(a.name).localeCompare(String(b.name));
+  });
+  const down = monitors.filter((m: any) => m.status === false).length;
+  const up = monitors.filter((m: any) => m.status === true).length;
+  const total = Number(data.total_monitors ?? monitors.length);
+  const health = down > 0 ? "bad" : total > 0 && up === total ? "ok" : "none";
+  const statusText =
+    health === "bad"
+      ? `${down} serviço(s) fora do ar`
+      : health === "ok"
+        ? "Todos os serviços operacionais"
         : "Sem dados ainda";
-  const overallClass = data.status_global === "all_operational" ? "pill-up" : data.status_global === "issues_detected" ? "pill-down" : "pill-none";
+
   root.innerHTML = `
     <main class="tv-wall">
       <header class="tv-head">
-        <div class="tv-title">${logo(40)}<h1>${esc(data.project.name)}</h1></div>
+        <div class="tv-head-left">
+          <svg class="tv-pulse tv-${health}" width="38" height="38" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M3 18h7l3-8 5 17 3-9h12" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div>
+            <h1>${esc(data.project.name)}</h1>
+            <p class="tv-status tv-${health}"><span class="tv-status-dot"></span>${esc(statusText)}</p>
+          </div>
+        </div>
         <div class="tv-head-right">
           <span class="mono tv-clock" id="tv-clock"></span>
-          <span class="pill ${overallClass} pill-lg">${esc(overallLabel)}</span>
-          <a class="btn btn-ghost btn-sm" href="/status/${encodeURIComponent(token)}">Sair do modo TV</a>
+          <p class="tv-sub">${up}/${total} online · atualiza a cada 15s</p>
+          <a class="tv-exit" href="/status/${encodeURIComponent(token)}">sair do modo TV</a>
         </div>
       </header>
-      <div class="tv-kpis">
-        <div class="card stat green"><span class="stat-label">Online</span><strong class="stat-value">${up}</strong></div>
-        <div class="card stat ${down ? "red" : ""}"><span class="stat-label">Offline</span><strong class="stat-value">${down}</strong></div>
-        <div class="card stat"><span class="stat-label">Total de monitores</span><strong class="stat-value">${data.total_monitors}</strong></div>
-        <div class="card stat"><span class="stat-label">Uptime médio 30d</span><strong class="stat-value">${avgUptime.toFixed(2)}%</strong></div>
-        <div class="card stat"><span class="stat-label">Última atualização</span><strong class="stat-value small-v">${fmtDate(data.last_update_at)}</strong></div>
-      </div>
       <div class="tv-grid">
-        ${data.monitors
-          .map(
-            (m: any) => `
-          <section class="card tv-card ${m.status === false ? "tv-down" : ""}">
-            <div class="monitor-head">
-              <div>
-                <strong class="tv-name">${esc(m.name)}</strong>
-                <div class="mono muted">${esc(m.target || m.url || "")}</div>
-              </div>
-              <span class="pill ${m.status ? "pill-up" : m.status === false ? "pill-down" : "pill-none"} pill-lg">${m.status ? "Up" : m.status === false ? "Down" : "Sem dados"}</span>
+        ${monitors
+          .map((m: any) => {
+            const isDown = m.status === false;
+            const state = m.is_paused ? "paused" : isDown ? "down" : m.status === true ? "up" : "none";
+            const stateLabel = state === "up" ? "ONLINE" : state === "down" ? "OFFLINE" : state === "paused" ? "PAUSADO" : "SEM DADOS";
+            const pct = Number(m.uptime_30d ?? 0);
+            const resp = m.avg_response_ms ?? m.response ?? m.last_response_time_ms;
+            return `
+          <section class="tv-card tv-st-${state}">
+            <div class="tv-card-top"><span class="tv-dot"></span><span class="tv-state">${stateLabel}</span></div>
+            <h2 class="tv-name">${esc(m.name)}</h2>
+            <p class="tv-url">${TV_GLOBE}<span>${esc(m.target || m.url || "")}</span></p>
+            <div class="tv-metrics">
+              <div><span class="tv-label">Uptime</span><strong class="mono ${tvUptimeClass(pct, isDown)}">${pct.toFixed(2)}%</strong></div>
+              <div class="tv-metric-r"><span class="tv-label">Resposta</span><strong class="mono">${resp != null ? `${Math.round(Number(resp))}ms` : "—"}</strong></div>
             </div>
-            <div class="timeline" role="img" aria-label="Disponibilidade nas últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
-            <div class="timeline-axis"><span>−24h</span><span>agora</span></div>
-            <div class="monitor-meta tv-meta">
-              <span>Uptime 30d: <strong>${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></span>
-              <span>SLA mês: <strong>${Number(m.sla ?? m.sla_30d ?? 100).toFixed(2)}%</strong></span>
-              <span>Resp. média: <strong>${m.avg_response_ms ?? m.response ?? 0}ms</strong></span>
-              <span>Último check: <strong>${fmtDate(m.last_checked_at)}</strong></span>
-            </div>
-          </section>`,
-          )
+          </section>`;
+          })
           .join("")}
-        ${data.monitors.length === 0 ? `<div class="card"><p class="muted">Nenhum monitor neste projeto ainda.</p></div>` : ""}
+        ${monitors.length === 0 ? `<div class="card"><p class="muted">Nenhum monitor neste projeto ainda.</p></div>` : ""}
       </div>
-      <footer class="tv-foot muted">Pingtron · atualizado ${fmtDate(data.generated_at)} · refresh automático 30s</footer>
     </main>`;
   const clock = root.querySelector<HTMLElement>("#tv-clock");
   const tick = () => {
@@ -339,7 +347,7 @@ export async function renderPublicStatus(root: HTMLElement, token: string, tv = 
         void api(`/public/projects/${encodeURIComponent(token)}`, "GET", undefined, { auth: false })
           .then((fresh) => renderTvWall(root, token, fresh))
           .catch(() => undefined);
-      }, 30_000);
+      }, 15_000);
       return;
     }
     const overallLabel =
