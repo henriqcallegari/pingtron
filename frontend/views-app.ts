@@ -14,6 +14,7 @@ function bindShell(root: HTMLElement): void {
 
 function statusPill(m: any): string {
   if (m.is_paused) return `<span class="pill pill-paused">Pausado</span>`;
+  if (m.status === true && m.is_slow) return `<span class="pill pill-upd">Lento</span>`;
   if (m.status === true) return `<span class="pill pill-up">Up</span>`;
   if (m.status === false) return `<span class="pill pill-down">Down</span>`;
   return `<span class="pill pill-none">Aguardando</span>`;
@@ -105,11 +106,11 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
   root.querySelector("#status-filter")?.addEventListener("change", renderCards);
 }
 
-async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Promise<void> {
+async function renderMonitorDetail(root: HTMLElement, me: any, id: string, days = 30): Promise<void> {
   const m = await api(`/monitors/${encodeURIComponent(id)}`);
-  const stats = await api(`/monitors/${encodeURIComponent(id)}/stats?days=30`).catch(() => null);
+  const stats = await api(`/monitors/${encodeURIComponent(id)}/stats?days=${days}`).catch(() => null);
   const incidents = await api(`/monitors/${encodeURIComponent(id)}/incidents?limit=10`).catch(() => []);
-  const checks = m.type === "heartbeat" ? [] : await api(`/monitors/${encodeURIComponent(id)}/checks?limit=200`).catch(() => []);
+  const checks = m.type === "heartbeat" ? [] : await api(`/monitors/${encodeURIComponent(id)}/checks?limit=${days === 90 ? 500 : 200}`).catch(() => []);
   const deliveries = await api(`/monitors/${encodeURIComponent(id)}/alert-deliveries?limit=10`).catch(() => []);
   const heartbeat = m.type === "heartbeat" ? await api(`/monitors/${encodeURIComponent(id)}/heartbeat-info`).catch(() => null) : null;
   const origin = window.location.origin;
@@ -131,10 +132,10 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
     </div>
 
     <div class="stat-grid">
-      <div class="card stat green"><span class="stat-label">Uptime 30d</span><strong class="stat-value">${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></div>
+      <div class="card stat green"><span class="stat-label">Uptime ${days}d</span><strong class="stat-value">${Number(stats?.uptime_percent ?? m.uptime_30d ?? 0).toFixed(2)}%</strong></div>
       <div class="card stat"><span class="stat-label">Resp. média</span><strong class="stat-value">${stats?.avg_response_time_ms ?? m.last_response_time_ms ?? 0}ms</strong></div>
       <div class="card stat blue"><span class="stat-label">Último check</span><strong class="stat-value small-v">${relativeDate(m.last_checked_at)}</strong></div>
-      <div class="card stat amber"><span class="stat-label">Incidentes (30d)</span><strong class="stat-value">${stats?.total_incidents ?? 0}</strong><span class="muted small">downtime ${Math.round((stats?.downtime_seconds ?? 0) / 60)} min</span></div>
+      <div class="card stat amber"><span class="stat-label">Incidentes (${days}d)</span><strong class="stat-value">${stats?.total_incidents ?? 0}</strong><span class="muted small">downtime ${Math.round((stats?.downtime_seconds ?? 0) / 60)} min</span></div>
     </div>
 
     ${m.type === "heartbeat" && heartbeat ? `
@@ -154,12 +155,13 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
 
     ${m.type !== "heartbeat" ? `
     <section class="card">
-      <div class="section-head"><h2>Tempo de resposta</h2><span class="muted small">últimos ${checks.length} checks</span></div>
+      <div class="section-head"><h2>Tempo de resposta</h2><span class="muted small">últimos ${checks.length} checks</span>
+        <span class="head-actions">${[7, 30, 90].map((d) => `<button class="btn btn-sm ${d === days ? "btn-primary" : "btn-ghost"}" type="button" data-days="${d}">${d}d</button>`).join("")}</span></div>
       <canvas id="resp-chart" class="chart"></canvas>
     </section>` : ""}
 
     <section class="card">
-      <h2>Uptime diário (30d)</h2>
+      <h2>Uptime diário (${days}d)</h2>
       <div class="daily-bars">
         ${(stats?.daily_30d ?? []).map((d: any) => {
           const cls = d.uptime_percent >= 99.9 ? "day-good" : d.uptime_percent >= 99 ? "day-warn" : d.uptime_percent > 0 ? "day-bad" : "day-none";
@@ -219,9 +221,14 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
     drawResponseChart(canvas, []);
   }
 
+  root.querySelectorAll<HTMLElement>("[data-days]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void renderMonitorDetail(root, me, id, Number(btn.dataset.days) || 30);
+    });
+  });
   root.querySelector("#report-btn")?.addEventListener("click", async () => {
     try {
-      await downloadCsv(`/monitors/${encodeURIComponent(id)}/report.csv?days=30`, `pingtron-sla-${id.slice(0, 8)}-30d.csv`);
+      await downloadCsv(`/monitors/${encodeURIComponent(id)}/report.csv?days=${days}`, `pingtron-sla-${id.slice(0, 8)}-${days}d.csv`);
       toast("Relatório SLA baixado");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao gerar relatório", "err");
@@ -232,7 +239,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
       toast("Verificando…");
       const result = await api(`/monitors/${encodeURIComponent(id)}/check-now`, "POST", {});
       toast(result.ok ? `Online — ${result.response_time_ms ?? 0}ms` : `Offline: ${result.error ?? "falha"}`, result.ok ? "ok" : "err");
-      await renderMonitorDetail(root, me, id);
+      await renderMonitorDetail(root, me, id, days);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Falha na verificação", "err");
     }
@@ -240,12 +247,12 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
   root.querySelector("#pause-btn")?.addEventListener("click", async () => {
     await api(`/monitors/${encodeURIComponent(id)}/pause`, "POST", {});
     toast("Monitor pausado");
-    await renderMonitorDetail(root, me, id);
+    await renderMonitorDetail(root, me, id, days);
   });
   root.querySelector("#resume-btn")?.addEventListener("click", async () => {
     await api(`/monitors/${encodeURIComponent(id)}/resume`, "POST", {});
     toast("Monitor retomado");
-    await renderMonitorDetail(root, me, id);
+    await renderMonitorDetail(root, me, id, days);
   });
   root.querySelector("#delete-btn")?.addEventListener("click", async () => {
     if (!confirm(`Excluir "${m.name}" e todo o histórico? Esta ação não pode ser desfeita.`)) return;
@@ -266,7 +273,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
     try {
       await api(`/monitors/${encodeURIComponent(id)}/heartbeat/rotate-token`, "POST", {});
       toast("Token de heartbeat rotacionado — use a nova URL");
-      await renderMonitorDetail(root, me, id);
+      await renderMonitorDetail(root, me, id, days);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Falha ao rotacionar token", "err");
     }
@@ -276,7 +283,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string): Prom
       const res = await fetch(`${origin}/heartbeat/${heartbeat.heartbeat_token}`);
       if (res.ok) toast("Ping de heartbeat registrado 💓");
       else toast("Falha ao enviar ping", "err");
-      await renderMonitorDetail(root, me, id);
+      await renderMonitorDetail(root, me, id, days);
     } catch {
       toast("Falha ao enviar ping", "err");
     }

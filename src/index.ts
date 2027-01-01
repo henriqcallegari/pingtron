@@ -43,6 +43,8 @@ on("POST", "/api/v1/auth/refresh", authRoutes.refresh);
 on("POST", "/api/v1/auth/logout", authRoutes.logout);
 on("POST", "/api/v1/auth/password-reset/request", authRoutes.requestPasswordReset);
 on("POST", "/api/v1/auth/password-reset/confirm", authRoutes.resetPassword);
+on("POST", "/api/v1/auth/verify-email", authRoutes.verifyEmail);
+on("POST", "/api/v1/me/resend-verification", authRoutes.resendVerification, true);
 on("POST", "/api/v1/me/change-password", authRoutes.changePassword, true);
 on("DELETE", "/api/v1/me", authRoutes.deleteAccount, true);
 on("GET", "/api/v1/me", authRoutes.me, true);

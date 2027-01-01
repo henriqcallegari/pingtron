@@ -200,6 +200,39 @@ export async function consumePasswordReset(env: Env, rawToken: string): Promise<
   return row.user_id;
 }
 
+// ---------- email verification (opaque token, hashed at rest, 7d TTL) ----------
+export const EMAIL_VERIFICATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Issues (replacing any pending) verification token; returns the raw token. */
+export async function issueEmailVerification(env: Env, userId: string): Promise<string> {
+  const raw = b64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const now = nowMs();
+  await env.DB.prepare(
+    `INSERT INTO email_verifications (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at, created_at = excluded.created_at`,
+  )
+    .bind(userId, await sha256Hex(raw), now + EMAIL_VERIFICATION_TTL_MS, now)
+    .run();
+  return raw;
+}
+
+/** Consumes the token and marks the user verified; throws if invalid/expired. */
+export async function consumeEmailVerification(env: Env, rawToken: string): Promise<string> {
+  const hash = await sha256Hex(rawToken);
+  const row = await env.DB.prepare("SELECT user_id, expires_at FROM email_verifications WHERE token_hash = ?")
+    .bind(hash)
+    .first<{ user_id: string; expires_at: number }>();
+  if (!row) throw new HttpError(401, "Token de confirmação inválido", "invalid_token");
+  const now = nowMs();
+  if (row.expires_at < now) {
+    await env.DB.prepare("DELETE FROM email_verifications WHERE user_id = ?").bind(row.user_id).run();
+    throw new HttpError(401, "Token de confirmação expirado. Peça um novo em Configurações.", "invalid_token");
+  }
+  await env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").bind(now, row.user_id).run();
+  await env.DB.prepare("DELETE FROM email_verifications WHERE user_id = ?").bind(row.user_id).run();
+  return row.user_id;
+}
+
 /** Invalida access tokens já emitidos (incrementa token_version). */
 export async function bumpTokenVersion(env: Env, userId: string): Promise<number> {
   const row = await env.DB.prepare("SELECT token_version FROM users WHERE id = ?")

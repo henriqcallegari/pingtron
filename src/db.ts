@@ -7,6 +7,7 @@ export interface UserRow {
   api_key_hash: string | null;
   api_key_prefix: string | null;
   token_version: number;
+  email_verified_at: number | null;
   created_at: number;
 }
 
@@ -46,6 +47,10 @@ export interface MonitorRow {
   heartbeat_token: string;
   expiry_threshold_days: number;
   failure_threshold: number;
+  response_threshold_ms: number | null;
+  slow_since: number | null;
+  reminder_minutes: number;
+  last_reminder_at: number | null;
   failure_count: number;
   is_down: number;
   down_since: number | null;
@@ -130,6 +135,11 @@ export function monitorOut(m: MonitorRow, extra: Record<string, unknown> = {}): 
     expiry_threshold_days: m.expiry_threshold_days ?? 30,
     failure_threshold: m.failure_threshold,
     failure_count: m.failure_count,
+    response_threshold_ms: m.response_threshold_ms ?? null,
+    is_slow: m.slow_since != null,
+    slow_since: m.slow_since ? new Date(m.slow_since).toISOString() : null,
+    reminder_minutes: m.reminder_minutes ?? 0,
+    last_reminder_at: m.last_reminder_at ? new Date(m.last_reminder_at).toISOString() : null,
     is_down: m.is_down === 1,
     down_since: m.down_since ? new Date(m.down_since).toISOString() : null,
     status: m.last_status === null ? null : m.last_status === 1,

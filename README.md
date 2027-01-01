@@ -10,13 +10,13 @@
 
 | Área | Recursos |
 |---|---|
-| **Tipos de monitor** | 🌐 HTTP(s) (método, headers, body, status esperado configurável, redirects) · 🔤 Keyword (contém/não-contém, case-sensitive opcional) · 🔌 TCP/porta (`cloudflare:sockets`) · DNS (via DoH `cloudflare-dns.com`) · 💓 Heartbeat/push (jobs e cron) |
+| **Tipos de monitor** | 🌐 HTTP(s) (método, headers, body, status esperado configurável, redirects) · 🔤 Keyword (contém/não-contém, case-sensitive opcional) · 🔌 TCP/porta (`cloudflare:sockets`) · DNS (via DoH `cloudflare-dns.com`) · 💓 Heartbeat/push (jobs e cron) · Expiração de domínio (RDAP) e de certificado SSL (CertSpotter) |
 | **Agendamento** | Cron Trigger **a cada minuto**; intervalo por monitor de 1 min a 1 dia (padrão 5 min, igual ao free do UptimeRobot) |
-| **Alertas** | Slack, Discord, Telegram, **webhook genérico** (POST JSON p/ n8n/Zapier/seu sistema), email via Cloudflare Email Service (opcional). Threshold de falhas configurável, alertas só em transições (down/recovery) |
-| **Status page** | Pública por projeto: uptime 30d, timeline 24h (288 blocos de 5 min), SLA mensal, incidentes recentes. Token rotacionável |
-| **Histórico** | Checks com retenção de 90 dias (limpeza diária), stats 1–365d, timeline, incidentes com duração/downtime |
+| **Alertas** | Slack, Discord, Telegram, **webhook genérico** (POST JSON p/ n8n/Zapier/seu sistema), email via Cloudflare Email Service. Threshold de falhas configurável, alertas em transições (down/recovery) com retry agendado e log de entregas; **alerta de lentidão** (resposta acima do limite configurado, edge-triggered) e **lembrete de queda persistente** (re-alerta a cada N min enquanto fora do ar) |
+| **Status page** | Pública por projeto em grade compacta (4–5 cards/linha): uptime 30d, timeline 24h (288 blocos de 5 min), SLA mensal, incidentes recentes. Token rotacionável. **Modo TV** (`/status/:token/tv`) pra telão de NOC, com refresh de 15s (Esc volta ao normal) |
+| **Histórico** | Checks com retenção de 90 dias (limpeza diária), stats 1–365d, timeline, incidentes com duração/downtime. **Relatório SLA** em CSV por monitor/projeto (até 90d) + resumo semanal por email |
 | **Manutenção** | Janelas por projeto ou monitor — pula checks, sem alerta falso |
-| **Contas** | Email/senha (PBKDF2-SHA256), JWT 15 min + refresh rotativo em cookie HttpOnly (com reuse-detection), **API key pessoal** (`ptk_…`) para integrações |
+| **Contas** | Email/senha (PBKDF2-SHA256), JWT 15 min + refresh rotativo em cookie HttpOnly (com reuse-detection), **API key pessoal** (`ptk_…`) para integrações, confirmação de email (token 7d; bloqueio de login opcional via `REQUIRE_EMAIL_VERIFICATION=1`), reset de senha, troca de senha e exclusão de conta |
 | **Quotas (plano Pingtron free = paridade UptimeRobot free)** | 50 monitores/conta (configurável), intervalo mínimo 60s |
 | **Frontend** | SPA (Vite + TS vanilla, zero deps de UI) servida como Static Asset do próprio Worker; dashboard, detalhe com gráfico, projetos, settings |
 
@@ -26,7 +26,7 @@ Detalhado em `docs/ARCHITECTURE.md`. Resumo:
 
 - **Ping (ICMP) é impossível** em Workers (sem raw sockets). O monitor TCP/porta cobre "host responde na porta X".
 - **TCP tem pegadinhas da plataforma** (verificado em produção): o proxy de sockets da Cloudflare bloqueia conexões para **IPs da própria Cloudflare** (ex.: `1.1.1.1`) e falha em hosts de HTTP através do proxy CF (ex.: `example.com:443` diz "consider using fetch instead"). Para alvos comuns não-CF funciona (ex.: `dns.google:853` → ok). Para portas web (80/443) de sites atrás da Cloudflare, prefira o monitor HTTP.
-- **SSL/domain expiry** não vêm prontos: o `fetch` não expõe o certificado. Roadmap: domain expiry via RDAP (HTTPS, viável em Workers) e SSL via API externa/worker dedicado.
+- **SSL/domain expiry**: domínio via RDAP (servidor autoritativo por TLD, com fallback); SSL via CertSpotter (API externa de Certificate Transparency) — tolerante a falha: se a API externa cair, o estado anterior é mantido. O `fetch` não expõe o certificado, daí a dependência externa.
 - **Free da Cloudflare**: 100k requests/dia, **10 ms de CPU/invocação**, 50 subrequests/invocação, 6 conexões simultâneas, 5 cron triggers/conta, D1 com 5M leituras e 100k escritas/dia. O código foi desenhado para isso (teto de 40 checks/run, concorrência 5, checks em lote).
 - **Localização única**: o cron roda num PoP só (sem multi-location como no UptimeRobot pago).
 
@@ -76,7 +76,7 @@ npx wrangler secret put TELEGRAM_BOT_TOKEN
 npm run deploy                           # build + wrangler deploy
 ```
 
-E-mail de alerta: habilite o **Email Sending** numa zona, descomente o binding `send_email` em `wrangler.toml` e redeploy. Sem o binding, o campo de email fica salvo e os alertas de email são pulados com log (os demais canais funcionam).
+E-mail: o binding `send_email` já está no `wrangler.toml`. Para os envios saírem de verdade, habilite o **Email Sending** numa zona da conta e ajuste a var `EMAIL_FROM` para um endereço de um domínio verificado (o padrão `alerts@pingtron.dev` é placeholder). Sem domínio verificado, os envios são pulados com log (reset/confirmação de senha e alertas de email degradam graciosamente; os demais canais funcionam).
 
 ## API (resumo)
 
@@ -84,12 +84,17 @@ Base `/api/v1`. Auth: `Authorization: Bearer <jwt>` **ou** `Authorization: Beare
 
 ```
 POST /auth/register | /auth/login | /auth/refresh | /auth/logout
-GET  /me | POST /me/api-key/rotate | GET /me/usage
+POST /auth/password-reset/request|confirm · POST /auth/verify-email
+GET  /me | POST /me/api-key/rotate | POST /me/resend-verification | POST /me/change-password | DELETE /me
+GET  /me/usage
 GET|POST /projects · PUT|DELETE /projects/:id
 PUT  /projects/:id/status-page · POST /projects/:id/status-page/rotate-token
+GET  /projects/:id/report.csv?days=30                      (relatório SLA)
 GET|POST /monitors · GET|PUT|DELETE /monitors/:id
 POST /monitors/:id/pause|resume|check-now
 GET  /monitors/:id/checks|stats|timeline|incidents|incidents/summary|heartbeat-info
+GET  /monitors/:id/alert-deliveries|report.csv?days=30
+POST /monitors/:id/heartbeat/rotate-token                  (rotação do token de push)
 GET|POST /maintenance · DELETE /maintenance/:id
 GET  /public/projects/:token        (status page JSON)
 GET  /public/monitors/:token
@@ -123,5 +128,6 @@ docs/ARCHITECTURE.md
 
 ## Roadmap
 
-- **Fase 2**: domain expiry (RDAP), alertas com retry/log, confirmação por email + reset de senha, status page com domínio customizado, multi-região via fila/localizações do cron, "agent" para Ping ICMP multi-location.
-- **Fase 3**: planos pagos (componentes de status page, SLA reports, integrações SMS/voz via provedor), billing.
+- **Fase 2 (feita)**: domain expiry (RDAP) + SSL expiry (CertSpotter), alertas com retry/log, confirmação por email + reset de senha, relatório de SLA (CSV + resumo semanal), alerta de lentidão e lembrete de queda persistente, modo TV pra telões.
+- **Fase 2 (pendente)**: status page com domínio customizado/branding.
+- **Fase 3**: planos pagos (componentes de status page, integrações SMS/voz via provedor), billing, multi-região via fila/localizações do cron, "agent" para Ping ICMP multi-location.

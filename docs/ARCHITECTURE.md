@@ -34,8 +34,8 @@ Plano free atual do UptimeRobot: 50 monitores, checks a cada 5 min, tipos HTTP/k
 | Ping (ICMP) | ❌ impossível | Workers não têm raw socket/ICMP. TCP connect cobre alcançabilidade. ICMP real só com agent/VPS (fase 3) |
 | Heartbeat (cron) | ✅ | Endpoint push `/heartbeat/:token` + sweep de staleness no cron |
 | DNS monitor (pago lá) | ✅ de graça | DoH `https://cloudflare-dns.com/dns-query` (JSON) |
-| SSL expiry | ⏳ fase 2 | `fetch` não expõe cert; `connect()` TLS também não. Opções: API externa (crt.sh/CertSpotter) ou worker dedicado |
-| Domain expiry | ⏳ fase 2 | RDAP hospedado (`https://rdap.org/domain/<dominio>` → evento `expiration`) é HTTPS puro: viável em Workers |
+| SSL expiry | ✅ | `fetch` não expõe cert; via CertSpotter (CT logs), tolerante a falha (mantém estado anterior se a API cair) |
+| Domain expiry | ✅ | RDAP autoritativo por TLD (`https://rdap.org/domain/<dominio>` → evento `expiration`, com fallback para o servidor da zona); HTTPS puro, viável em Workers |
 | Alertas: email/Slack/Discord/Telegram/webhook | ✅ todos | Email depende do Email Service da conta (binding opcional); demais via `fetch` |
 | Alertas: SMS/voz/app push | ❌ fase 3 | Cloudflare não tem telefonia; exigiria provedor externo |
 | Status page (+custom domain nos pagos) | ✅ | Token por projeto, `is_public`, rotação de token. Custom domain = fase 2 (exige zona própria) |
@@ -125,11 +125,12 @@ CPU de 10 ms: o handler de cron faz I/O (espera de rede não conta CPU). Os pont
 
 ## 6. Roadmap
 
-- **Fase 2**: domain expiry via RDAP; SSL expiry via API externa tolerante a falha; reset de senha/confirmação por email; log+retry de alertas; status page custom domain; relatório de SLA; check "HTTPS com verificação" explícito (hoje status-only via fetch).
+- **Fase 2 (feita)**: domain expiry via RDAP autoritativo; SSL expiry via CertSpotter tolerante a falha; reset de senha + confirmação de email (token hashed, 7d; bloqueio de login opcional via `REQUIRE_EMAIL_VERIFICATION=1`); log+retry de alertas com fila em `alert_deliveries`; relatório de SLA (CSV por monitor/projeto + resumo semanal por email no cron de segunda); alerta de lentidão (limiar de resposta, edge-triggered) e lembrete de queda persistente (cadência configurável); modo TV (`/status/:token/tv`, mural de NOC com refresh de 15s).
+- **Fase 2 (pendente)**: status page com domínio customizado/branding.
 - **Fase 3**: Ping ICMP multi-location com agent leve (VPS/container — aí sim o plano deixa de ser "só Cloudflare"), regiões múltiplas via filas, planos pagos (monitores/status pages extras, intervalos 30s), billing.
 
 ## 7. Pendências operacionais (fora do código)
 
 1. ✅ **Feito no deploy inicial (29/12/2026)**: `wrangler d1 create pingtron` (id em `wrangler.toml`), migrations remotas aplicadas, `JWT_SECRET` gerado e enviado via `wrangler secret put`, `npm run deploy` → https://pingtron.henrique-sampaio.workers.dev (smoke remoto verde; propagação de cron/triggers pode levar alguns minutos).
 2. `gh auth login` → criar repo remoto `henriqcallegari/pingtron` (`gh repo create henriqcallegari/pingtron --public --source=. --push`) — o repo local já existe e está commitado; o `gh` desta máquina não estava autenticado.
-3. (Opcional) `wrangler secret put TELEGRAM_BOT_TOKEN`; Email Service numa zona → descomentar binding `send_email`.
+3. (Opcional) `wrangler secret put TELEGRAM_BOT_TOKEN`. Binding `send_email` já está no `wrangler.toml`; falta só habilitar o Email Sending numa zona da conta e ajustar `EMAIL_FROM` para um domínio verificado (hoje o remetente padrão é placeholder e os envios degradam para log).

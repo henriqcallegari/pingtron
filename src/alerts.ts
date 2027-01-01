@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import type { MonitorRow } from "./db";
 import { parseHeadersLenient } from "./headers";
 
-export type AlertEvent = "down" | "recovered";
+export type AlertEvent = "down" | "recovered" | "slow" | "slow_recovered" | "reminder";
 export type AlertChannel = "slack" | "discord" | "telegram" | "webhook" | "email";
 
 /** Máx. tentativas por entrega (1 inicial + retries agendados no cron). */
@@ -34,6 +34,15 @@ export function buildMessage(monitor: MonitorRow, event: AlertEvent, atMs: numbe
   const target = monitor.target || "(heartbeat)";
   if (event === "down") {
     return `🚨 ${monitor.name} está FORA DO AR!\nTipo: ${monitor.type}\nDestino: ${target}\nHora: ${fmtDate(atMs)}${monitor.last_error ? `\nErro: ${monitor.last_error}` : ""}`;
+  }
+  if (event === "reminder") {
+    return `🚨 ${monitor.name} continua FORA DO AR há ${downtimeSeconds ? fmtDuration(downtimeSeconds) : "?"}!\nTipo: ${monitor.type}\nDestino: ${target}\nHora: ${fmtDate(atMs)}${monitor.last_error ? `\nErro: ${monitor.last_error}` : ""}`;
+  }
+  if (event === "slow") {
+    return `🐢 ${monitor.name} está LENTO!\nTipo: ${monitor.type}\nDestino: ${target}\nResposta: ${monitor.last_response_time_ms ?? "?"}ms (limite: ${monitor.response_threshold_ms ?? "?"}ms)\nHora: ${fmtDate(atMs)}`;
+  }
+  if (event === "slow_recovered") {
+    return `✅ ${monitor.name} voltou ao tempo normal de resposta (${monitor.last_response_time_ms ?? "?"}ms).\nTipo: ${monitor.type}\nDestino: ${target}\nHora: ${fmtDate(atMs)}`;
   }
   return `✅ ${monitor.name} voltou ao ar!\nTipo: ${monitor.type}\nDestino: ${target}\nHora: ${fmtDate(atMs)}${downtimeSeconds ? `\nDowntime: ${fmtDuration(downtimeSeconds)}` : ""}`;
 }
@@ -88,7 +97,7 @@ async function sendEmail(env: Env, monitor: MonitorRow, message: string): Promis
       const raw = [
         `From: Pingtron <${from}>`,
         `To: ${to}`,
-        `Subject: [Pingtron] ${monitor.name} ${message.startsWith("✅") ? "voltou ao ar" : "está fora do ar"}`,
+        `Subject: [Pingtron] ${monitor.name} ${message.includes("está LENTO") ? "está lento" : message.startsWith("✅") ? "voltou ao normal" : "está fora do ar"}`,
         "MIME-Version: 1.0",
         "Content-Type: text/plain; charset=UTF-8",
         "",
@@ -128,10 +137,20 @@ function channelPayloads(
     out.push({
       channel: "webhook",
       payload: {
-        event: event === "down" ? "monitor.down" : "monitor.recovered",
+        event:
+          event === "down"
+            ? "monitor.down"
+            : event === "recovered"
+              ? "monitor.recovered"
+              : event === "slow"
+                ? "monitor.slow"
+                : event === "slow_recovered"
+                  ? "monitor.slow_recovered"
+                  : "monitor.down_reminder",
         monitor: { id: monitor.id, name: monitor.name, type: monitor.type, target: monitor.target, url: monitor.target },
         at: new Date(atMs).toISOString(),
         downtime_seconds: downtimeSeconds ?? null,
+        response_time_ms: monitor.last_response_time_ms ?? null,
         error: monitor.last_error,
       },
     });

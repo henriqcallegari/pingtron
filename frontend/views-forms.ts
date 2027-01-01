@@ -134,6 +134,11 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
         <label>Alertar após N falhas<input name="failure_threshold" type="number" min="1" max="20" value="${v.failure_threshold}" /></label>
       </div>
 
+      <div class="form-row">
+        <label>Alertar se resposta passar de (ms) <span class="muted">vazio = nunca</span><input name="response_threshold_ms" type="number" min="50" max="600000" step="50" value="${v.response_threshold_ms ?? ""}" placeholder="ex.: 2000" /></label>
+        <label>Repetir alerta se continuar fora do ar a cada (min) <span class="muted">0 = nunca</span><input name="reminder_minutes" type="number" min="0" max="10080" value="${v.reminder_minutes ?? 0}" /></label>
+      </div>
+
       <label>Projeto (status page)
         <select name="project_id">
           ${projects.map((p: any) => `<option value="${p.id}" ${v.project_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
@@ -244,6 +249,8 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       interval_seconds: int("interval_seconds", 300),
       timeout_seconds: int("timeout_seconds", 10),
       failure_threshold: int("failure_threshold", 1),
+      response_threshold_ms: get("response_threshold_ms") === "" ? null : int("response_threshold_ms", 0),
+      reminder_minutes: int("reminder_minutes", 0),
       alert_enabled: form.elements.namedItem("alert_enabled") instanceof HTMLInputElement && (form.elements.namedItem("alert_enabled") as HTMLInputElement).checked,
       project_id: get("project_id") || undefined,
     };
@@ -468,6 +475,7 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
       <h2>Conta</h2>
       <dl class="dl-grid">
         <dt>Email</dt><dd class="mono">${esc(me.email)}</dd>
+        <dt>Email confirmado</dt><dd>${me.email_verified ? '<span class="pill pill-up">confirmado</span>' : '<span class="pill pill-upd">pendente</span> <button class="btn btn-ghost btn-sm" id="resend-verification-btn" type="button">Reenviar confirmação</button>'}</dd>
         <dt>API key</dt><dd class="mono">${esc(me.api_key_prefix ?? "—")}… ${me.has_api_key ? '<span class="pill pill-up">ativa</span>' : ""}</dd>
         <dt>Uso</dt><dd>${usage ? `${usage.monitors}/${usage.monitors_limit} monitores · ${usage.projects} projetos · ${usage.checks_24h} checks/24h` : "—"}</dd>
       </dl>
@@ -531,6 +539,14 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
   root.innerHTML = shell(content, "settings", me.email);
   bindShell(root);
 
+  root.querySelector("#resend-verification-btn")?.addEventListener("click", async () => {
+    try {
+      await api("/me/resend-verification", "POST", {});
+      toast("Email de confirmação reenviado. Confira a caixa de entrada (e o spam).");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao reenviar confirmação", "err");
+    }
+  });
   root.querySelector("#rotate-key-btn")?.addEventListener("click", async () => {
     if (!confirm("Rotacionar a API key invalida a chave atual em todas as integrações. Continuar?")) return;
     try {

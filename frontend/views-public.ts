@@ -243,6 +243,29 @@ export function renderResetPassword(root: HTMLElement): void {
   });
 }
 
+export function renderVerifyEmail(root: HTMLElement): void {
+  const token = new URLSearchParams(window.location.search).get("token") ?? "";
+  root.innerHTML = authShell(
+    "Confirmar email",
+    token ? "Confirmando seu email…" : "Link inválido.",
+    `<div class="api-key-box" id="verify-ok" hidden></div>
+     <p class="muted center" id="verify-msg">${token ? "" : "Sem token de confirmação na URL. Faça login e peça um novo link em Configurações."}</p>
+     <p class="center"><a class="btn btn-primary" href="/login">Ir para o login</a></p>`,
+  );
+  if (!token) return;
+  void api("/auth/verify-email", "POST", { token }, { auth: false })
+    .then(() => {
+      const ok = root.querySelector<HTMLElement>("#verify-ok");
+      const msg = root.querySelector<HTMLElement>("#verify-msg");
+      if (ok) { ok.hidden = false; ok.textContent = "Email confirmado! Sua conta está ativa."; }
+      if (msg) msg.textContent = "";
+    })
+    .catch((err) => {
+      const msg = root.querySelector<HTMLElement>("#verify-msg");
+      if (msg) msg.textContent = err instanceof Error ? err.message : "Não foi possível confirmar o email.";
+    });
+}
+
 /** Agrupa os 288 blocos de 5min da API em 72 barras de 20min legíveis
  *  (precedência: falha no grupo > operacional > sem dados). */
 function timelineBars(values: unknown): string {

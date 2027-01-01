@@ -61,6 +61,8 @@ interface MonitorInput {
   heartbeat_grace_seconds: number;
   expiry_threshold_days: number;
   failure_threshold: number;
+  response_threshold_ms: number | null;
+  reminder_minutes: number;
   alert_enabled: number;
   alert_email: string | null;
   slack_webhook_url: string | null;
@@ -157,6 +159,10 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     heartbeat_grace_seconds: optInt(body, "heartbeat_grace_seconds", existing?.heartbeat_grace_seconds ?? 60, 0, 24 * 3600) ?? 60,
     expiry_threshold_days: optInt(body, "expiry_threshold_days", existing?.expiry_threshold_days ?? 30, 0, 3650) ?? 30,
     failure_threshold: optInt(body, "failure_threshold", existing?.failure_threshold ?? 1, 1, 20) ?? 1,
+    response_threshold_ms: has("response_threshold_ms")
+      ? optInt(body, "response_threshold_ms", null, 50, 600_000)
+      : (existing?.response_threshold_ms ?? null),
+    reminder_minutes: optInt(body, "reminder_minutes", existing?.reminder_minutes ?? 0, 0, 10_080) ?? 0,
     alert_enabled: optBool(body, "alert_enabled", existing?.alert_enabled === 1) ? 1 : 0,
     alert_email: webhook("alert_email", existing?.alert_email ?? null),
     slack_webhook_url: webhook("slack_webhook_url", existing?.slack_webhook_url ?? null),
@@ -250,6 +256,10 @@ export const createMonitor: Handler = async (ctx) => {
     heartbeat_token: crypto.randomUUID(),
     expiry_threshold_days: input.expiry_threshold_days,
     failure_threshold: input.failure_threshold,
+    response_threshold_ms: input.response_threshold_ms,
+    slow_since: null,
+    reminder_minutes: input.reminder_minutes,
+    last_reminder_at: null,
     failure_count: 0,
     is_down: 0,
     down_since: null,
@@ -277,7 +287,8 @@ export const createMonitor: Handler = async (ctx) => {
     "http_method", "headers_json", "body_text", "expected_status_min", "expected_status_max", "keyword", "keyword_negated",
     "keyword_case_sensitive", "port", "dns_record_type", "heartbeat_period_seconds", "heartbeat_grace_seconds", "heartbeat_token",
     "expiry_threshold_days",
-    "failure_threshold", "failure_count", "is_down", "down_since", "last_status", "last_response_time_ms", "last_status_code",
+    "failure_threshold", "response_threshold_ms", "slow_since", "reminder_minutes", "last_reminder_at",
+    "failure_count", "is_down", "down_since", "last_status", "last_response_time_ms", "last_status_code",
     "last_error", "last_checked_at", "next_check_at", "last_heartbeat_at", "public_token", "alert_enabled", "alert_email",
     "slack_webhook_url", "discord_webhook_url", "telegram_chat_id", "webhook_url", "webhook_headers_json", "created_at", "updated_at",
   ];
@@ -285,7 +296,8 @@ export const createMonitor: Handler = async (ctx) => {
     row.id, row.user_id, row.project_id, row.name, row.type, row.target, row.interval_seconds, row.timeout_seconds, 0,
     row.http_method, row.headers_json, row.body_text, row.expected_status_min, row.expected_status_max, row.keyword,
     row.keyword_negated, row.keyword_case_sensitive, row.port, row.dns_record_type, row.heartbeat_period_seconds,
-    row.heartbeat_grace_seconds, row.heartbeat_token, row.expiry_threshold_days, row.failure_threshold, 0, 0, null, null, null, null, null, null,
+    row.heartbeat_grace_seconds, row.heartbeat_token, row.expiry_threshold_days, row.failure_threshold,
+    row.response_threshold_ms, null, row.reminder_minutes, null, 0, 0, null, null, null, null, null, null,
     row.next_check_at, null, row.public_token, row.alert_enabled, row.alert_email, row.slack_webhook_url,
     row.discord_webhook_url, row.telegram_chat_id, row.webhook_url, row.webhook_headers_json, row.created_at, row.updated_at,
   ];
@@ -322,7 +334,8 @@ export const updateMonitor: Handler = async (ctx) => {
     `UPDATE monitors SET name = ?, type = ?, target = ?, interval_seconds = ?, timeout_seconds = ?,
        project_id = ?, http_method = ?, headers_json = ?, body_text = ?, expected_status_min = ?, expected_status_max = ?,
        keyword = ?, keyword_negated = ?, keyword_case_sensitive = ?, port = ?, dns_record_type = ?,
-       heartbeat_period_seconds = ?, heartbeat_grace_seconds = ?, expiry_threshold_days = ?, failure_threshold = ?, alert_enabled = ?,
+       heartbeat_period_seconds = ?, heartbeat_grace_seconds = ?, expiry_threshold_days = ?, failure_threshold = ?,
+       response_threshold_ms = ?, reminder_minutes = ?, alert_enabled = ?,
        alert_email = ?, slack_webhook_url = ?, discord_webhook_url = ?, telegram_chat_id = ?, webhook_url = ?,
        webhook_headers_json = ?, updated_at = ? WHERE id = ?`,
   )
@@ -330,7 +343,8 @@ export const updateMonitor: Handler = async (ctx) => {
       input.name, input.type, input.target, input.interval_seconds, input.timeout_seconds, projectId,
       input.http_method, input.headers_json, input.body_text, input.expected_status_min, input.expected_status_max,
       input.keyword, input.keyword_negated, input.keyword_case_sensitive, input.port, input.dns_record_type,
-      input.heartbeat_period_seconds, input.heartbeat_grace_seconds, input.expiry_threshold_days, input.failure_threshold, input.alert_enabled,
+      input.heartbeat_period_seconds, input.heartbeat_grace_seconds, input.expiry_threshold_days, input.failure_threshold,
+      input.response_threshold_ms, input.reminder_minutes, input.alert_enabled,
       input.alert_email, input.slack_webhook_url, input.discord_webhook_url, input.telegram_chat_id, input.webhook_url,
       input.webhook_headers_json, now, existing.id,
     )
@@ -433,7 +447,7 @@ export const stats: Handler = async (ctx) => {
        FROM checks WHERE monitor_id = ? AND checked_at >= ?
        GROUP BY day ORDER BY day ASC`,
   )
-    .bind(monitor.id, nowMs() - 30 * DAY_MS)
+    .bind(monitor.id, since)
     .all<{ day: number; total: number; success: number }>();
 
   const total = Number(row?.total ?? 0);

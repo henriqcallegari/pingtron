@@ -30,6 +30,7 @@ function monitorRow(overrides: Partial<MonitorRow> = {}): MonitorRow {
     keyword_negated: 0, keyword_case_sensitive: 0, port: null, dns_record_type: "A",
     heartbeat_period_seconds: 300, heartbeat_grace_seconds: 60, heartbeat_token: "tok",
     expiry_threshold_days: 30, failure_threshold: 1, failure_count: 0, is_down: 0,
+    response_threshold_ms: null, slow_since: null, reminder_minutes: 0, last_reminder_at: null,
     down_since: null, last_status: null, last_response_time_ms: null, last_status_code: null,
     last_error: null, last_checked_at: null, next_check_at: null, last_heartbeat_at: null,
     public_token: "pub", alert_enabled: 1, alert_email: null, slack_webhook_url: null,
@@ -106,6 +107,54 @@ describe("processResult state machine", () => {
     await processResult(app.env, m, { ok: false, responseTimeMs: 1, statusCode: null, error: "ainda fora" }, Date.now());
     expect(app.d1.query("SELECT id FROM alert_deliveries WHERE monitor_id = ?", m.id)).toHaveLength(0);
     expect(app.d1.query("SELECT id FROM incidents WHERE monitor_id = ?", m.id)).toHaveLength(0);
+  });
+
+  it("slow alert fires once on the edge over threshold, recovers when fast again", async () => {
+    const app = createApp();
+    const u = await registerUser(app, "slow@exemplo.com");
+    const m = await seedMonitor(app, u.userId, { response_threshold_ms: 1000, webhook_url: "https://hooks.example.com/x" });
+    const t0 = Date.now();
+
+    await processResult(app.env, m, { ok: true, responseTimeMs: 1500, statusCode: 200, error: null }, t0);
+    let row = app.d1.queryOne<any>("SELECT * FROM monitors WHERE id = ?", m.id)!;
+    expect(row.slow_since).toBe(t0);
+    expect(row.is_down).toBe(0);
+    expect(app.d1.query<any>("SELECT event FROM alert_deliveries WHERE monitor_id = ?", m.id).map((d) => d.event)).toEqual(["slow"]);
+    expect(app.d1.query("SELECT id FROM incidents WHERE monitor_id = ?", m.id)).toHaveLength(0);
+
+    // Still slow: no duplicate alert.
+    await processResult(app.env, { ...m, slow_since: t0 }, { ok: true, responseTimeMs: 1800, statusCode: 200, error: null }, t0 + 60_000);
+    expect(app.d1.query("SELECT id FROM alert_deliveries WHERE monitor_id = ?", m.id)).toHaveLength(1);
+
+    // Fast again: slow_recovered, state cleared.
+    await processResult(app.env, { ...m, slow_since: t0 }, { ok: true, responseTimeMs: 200, statusCode: 200, error: null }, t0 + 120_000);
+    row = app.d1.queryOne<any>("SELECT * FROM monitors WHERE id = ?", m.id)!;
+    expect(row.slow_since).toBeNull();
+    const events = app.d1.query<any>("SELECT event FROM alert_deliveries WHERE monitor_id = ? ORDER BY id", m.id).map((d) => d.event);
+    expect(events).toEqual(["slow", "slow_recovered"]);
+  });
+
+  it("down reminder repeats at cadence while down, stops after recovery", async () => {
+    const app = createApp();
+    const u = await registerUser(app, "remind@exemplo.com");
+    const m = await seedMonitor(app, u.userId, { failure_threshold: 1, reminder_minutes: 30, webhook_url: "https://hooks.example.com/x" });
+    const t0 = Date.now();
+
+    await processResult(app.env, m, { ok: false, responseTimeMs: 1, statusCode: null, error: "x" }, t0);
+    // 10 min later: cadence (30m) not yet reached — no reminder.
+    await processResult(app.env, { ...m, is_down: 1, down_since: t0, last_reminder_at: t0 }, { ok: false, responseTimeMs: 1, statusCode: null, error: "x" }, t0 + 10 * 60_000);
+    expect(app.d1.query("SELECT id FROM alert_deliveries WHERE monitor_id = ? AND event = 'reminder'", m.id)).toHaveLength(0);
+
+    // 31 min: reminder fires once.
+    await processResult(app.env, { ...m, is_down: 1, down_since: t0, last_reminder_at: t0 }, { ok: false, responseTimeMs: 1, statusCode: null, error: "x" }, t0 + 31 * 60_000);
+    expect(app.d1.query("SELECT id FROM alert_deliveries WHERE monitor_id = ? AND event = 'reminder'", m.id)).toHaveLength(1);
+    expect(app.d1.queryOne<any>("SELECT last_reminder_at FROM monitors WHERE id = ?", m.id).last_reminder_at).toBe(t0 + 31 * 60_000);
+
+    // Recovery clears reminder state.
+    await processResult(app.env, { ...m, is_down: 1, down_since: t0, last_reminder_at: t0 + 31 * 60_000 }, { ok: true, responseTimeMs: 5, statusCode: 200, error: null }, t0 + 40 * 60_000);
+    const row = app.d1.queryOne<any>("SELECT last_reminder_at, is_down FROM monitors WHERE id = ?", m.id)!;
+    expect(row.is_down).toBe(0);
+    expect(row.last_reminder_at).toBeNull();
   });
 });
 

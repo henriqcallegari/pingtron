@@ -39,7 +39,9 @@ export async function processResult(
   let isDown = monitor.is_down;
   let downSince = monitor.down_since;
   let failureCount = monitor.failure_count;
-  let alertEvent: "down" | "recovered" | null = null;
+  let slowSince = monitor.slow_since ?? null;
+  let lastReminderAt = monitor.last_reminder_at ?? null;
+  let alertEvent: "down" | "recovered" | "slow" | "slow_recovered" | "reminder" | null = null;
   let downtimeSeconds: number | undefined;
 
   if (result.ok) {
@@ -48,6 +50,7 @@ export async function processResult(
       isDown = 0;
       if (downSince) downtimeSeconds = Math.max(0, Math.round((now - downSince) / 1000));
       downSince = null;
+      lastReminderAt = null;
       const open = await db
         .prepare("SELECT id FROM incidents WHERE monitor_id = ? AND resolved = 0 ORDER BY started_at DESC LIMIT 1")
         .bind(monitor.id)
@@ -63,17 +66,43 @@ export async function processResult(
     if (isDown !== 1 && failureCount >= threshold) {
       isDown = 1;
       downSince = now;
+      lastReminderAt = now;
       await db
         .prepare("INSERT INTO incidents (monitor_id, user_id, started_at, resolved, error) VALUES (?, ?, ?, 0, ?)")
         .bind(monitor.id, monitor.user_id, now, result.error)
         .run();
       alertEvent = "down";
+    } else if (isDown === 1 && downSince && monitor.reminder_minutes > 0) {
+      // Persistent-down reminder: re-alert at the configured cadence.
+      const cadenceMs = monitor.reminder_minutes * 60_000;
+      if (now - downSince >= cadenceMs && (!lastReminderAt || now - lastReminderAt >= cadenceMs)) {
+        alertEvent = "reminder";
+        downtimeSeconds = Math.max(0, Math.round((now - downSince) / 1000));
+        lastReminderAt = now;
+      }
     }
+  }
+
+  // Slow-response edge detection (only on successful, timed checks while up).
+  if (result.ok && isDown === 0 && result.responseTimeMs != null) {
+    const limit = monitor.response_threshold_ms;
+    if (limit != null && result.responseTimeMs > limit) {
+      if (!slowSince) {
+        slowSince = now;
+        alertEvent = "slow"; // supersedes a same-check "recovered" notice
+      }
+    } else if (slowSince) {
+      slowSince = null;
+      if (!alertEvent) alertEvent = "slow_recovered";
+    }
+  } else if (isDown === 1) {
+    slowSince = null;
   }
 
   await db
     .prepare(
       `UPDATE monitors SET failure_count = ?, is_down = ?, down_since = ?,
+         slow_since = ?, last_reminder_at = ?,
          last_status = ?, last_response_time_ms = ?, last_status_code = ?, last_error = ?,
          last_checked_at = ?, updated_at = ? WHERE id = ?`,
     )
@@ -81,6 +110,8 @@ export async function processResult(
       failureCount,
       isDown,
       downSince,
+      slowSince,
+      lastReminderAt,
       result.ok ? 1 : 0,
       result.responseTimeMs,
       result.statusCode,
@@ -97,6 +128,9 @@ export async function processResult(
       is_down: isDown,
       down_since: downSince,
       failure_count: failureCount,
+      slow_since: slowSince,
+      last_reminder_at: lastReminderAt,
+      last_response_time_ms: result.responseTimeMs,
       last_error: result.ok ? null : result.error,
     };
     await notify(env, updated, alertEvent, now, downtimeSeconds);

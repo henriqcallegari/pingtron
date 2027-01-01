@@ -1,10 +1,27 @@
 import { HttpError, jwtSecret, maxMonitors } from "../env";
-import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumePasswordReset, generateApiKey, hashPassword, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumeEmailVerification, consumePasswordReset, generateApiKey, hashPassword, issueEmailVerification, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, signJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
 import { newId, nowMs } from "../db";
 import { json, obj, optString, reqString, type Ctx, type Handler } from "../http";
 import { sendTransactionalEmail } from "../mail";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function sendVerificationEmail(ctx: Ctx, userId: string, email: string): Promise<void> {
+  const raw = await issueEmailVerification(ctx.env, userId);
+  const origin = new URL(ctx.request.url).origin;
+  await sendTransactionalEmail(
+    ctx.env,
+    email,
+    "[Pingtron] Confirme seu email",
+    [
+      "Bem-vindo ao Pingtron! Confirme seu email para ativar todos os recursos da conta:",
+      "",
+      `${origin}/verify-email?token=${raw}`,
+      "",
+      "O link expira em 7 dias. Se você não criou esta conta, ignore este email.",
+    ].join("\n"),
+  );
+}
 
 async function issueSession(ctx: Ctx, userId: string, tokenVersion?: number) {
   const tv = tokenVersion ?? (await ctx.env.DB.prepare("SELECT token_version FROM users WHERE id = ?").bind(userId).first<{ token_version: number | null }>())?.token_version ?? 0;
@@ -36,9 +53,11 @@ export const register: Handler = async (ctx) => {
     .bind(userId, email, passwordHash, apiKey.hash, apiKey.prefix, nowMs())
     .run();
 
+  await sendVerificationEmail(ctx, userId, email).catch((err) => console.error("email de confirmação falhou", err));
+
   const session = await issueSession(ctx, userId);
   return json(
-    { access_token: session.access, refresh_token_note: "refresh vai no cookie HttpOnly; use também o corpo em clientes API", api_key: apiKey.raw, user: { id: userId, email } },
+    { access_token: session.access, refresh_token_note: "refresh vai no cookie HttpOnly; use também o corpo em clientes API", api_key: apiKey.raw, user: { id: userId, email, email_verified: false } },
     201,
     session.headers,
   );
@@ -54,6 +73,10 @@ export const login: Handler = async (ctx) => {
   const valid = user ? await verifyPassword(password, user.password_hash as string) : false;
   if (!user || !valid) throw new HttpError(401, "Credenciais inválidas", "invalid_credentials");
 
+  if (ctx.env.REQUIRE_EMAIL_VERIFICATION === "1" && !user.email_verified_at) {
+    throw new HttpError(403, "Confirme seu email antes de entrar. Verifique sua caixa de entrada ou peça um novo link em Configurações.", "email_not_verified");
+  }
+
   if (needsRehash(user.password_hash as string, ctx.env)) {
     await ctx.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
       .bind(await hashPassword(password, ctx.env), user.id as string)
@@ -61,7 +84,7 @@ export const login: Handler = async (ctx) => {
   }
 
   const session = await issueSession(ctx, user.id as string);
-  return json({ access_token: session.access, user: { id: user.id, email: user.email } }, 200, session.headers);
+  return json({ access_token: session.access, user: { id: user.id, email: user.email, email_verified: !!user.email_verified_at } }, 200, session.headers);
 };
 
 export const refresh: Handler = async (ctx) => {
@@ -94,6 +117,8 @@ export const me: Handler = async (ctx) => {
     created_at: new Date(user.created_at).toISOString(),
     api_key_prefix: user.api_key_prefix,
     has_api_key: !!user.api_key_hash,
+    email_verified: !!user.email_verified_at,
+    email_verified_at: user.email_verified_at ? new Date(user.email_verified_at).toISOString() : null,
   });
 };
 
@@ -208,9 +233,27 @@ export const deleteAccount: Handler = async (ctx) => {
   await db.prepare("DELETE FROM maintenance_windows WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM projects WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM email_verifications WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run();
   return json({ ok: true }, 200, { "Set-Cookie": refreshCookieHeader(ctx.env, ctx.request, "", 0) });
+};
+
+/** Confirma o email do cadastro a partir do token enviado por email. */
+export const verifyEmail: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const token = reqString(obj(ctx.body), "token", 500);
+  await consumeEmailVerification(ctx.env, token);
+  return json({ ok: true, email_verified: true });
+};
+
+/** Reenvia o email de confirmação (usuário autenticado). */
+export const resendVerification: Handler = async (ctx) => {
+  rateLimitAuth(ctx);
+  const user = await loadUser(ctx.env, ctx.userId!);
+  if (user.email_verified_at) return json({ ok: true, email_verified: true });
+  await sendVerificationEmail(ctx, user.id, user.email).catch((err) => console.error("reenvio de confirmação falhou", err));
+  return json({ ok: true, email_verified: false });
 };
 
 export const usage: Handler = async (ctx) => {
