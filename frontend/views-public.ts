@@ -300,7 +300,6 @@ function renderTvWall(root: HTMLElement, token: string, data: any): void {
         <div class="tv-head-right">
           <span class="mono tv-clock" id="tv-clock"></span>
           <p class="tv-sub">${up}/${total} online · atualiza a cada 15s</p>
-          <a class="tv-exit" href="/status/${encodeURIComponent(token)}">sair do modo TV</a>
         </div>
       </header>
       <div class="tv-grid">
@@ -316,6 +315,7 @@ function renderTvWall(root: HTMLElement, token: string, data: any): void {
             <div class="tv-card-top"><span class="tv-dot"></span><span class="tv-state">${stateLabel}</span></div>
             <h2 class="tv-name">${esc(m.name)}</h2>
             <p class="tv-url">${TV_GLOBE}<span>${esc(m.target || m.url || "")}</span></p>
+            <div class="timeline tv-bars" role="img" aria-label="Checks das últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
             <div class="tv-metrics">
               <div><span class="tv-label">Uptime</span><strong class="mono ${tvUptimeClass(pct, isDown)}">${pct.toFixed(2)}%</strong></div>
               <div class="tv-metric-r"><span class="tv-label">Resposta</span><strong class="mono">${resp != null ? `${Math.round(Number(resp))}ms` : "—"}</strong></div>
@@ -333,6 +333,15 @@ function renderTvWall(root: HTMLElement, token: string, data: any): void {
   };
   const iv = setInterval(tick, 1000);
   tick();
+  // Sem link "sair" ocupando o mural: Esc volta pra status page normal.
+  const onKey = (ev: KeyboardEvent) => {
+    if (!document.body.contains(root.querySelector(".tv-wall"))) {
+      document.removeEventListener("keydown", onKey);
+      return;
+    }
+    if (ev.key === "Escape") navigate(`/status/${encodeURIComponent(token)}`);
+  };
+  document.addEventListener("keydown", onKey);
 }
 
 export async function renderPublicStatus(root: HTMLElement, token: string, tv = false): Promise<void> {

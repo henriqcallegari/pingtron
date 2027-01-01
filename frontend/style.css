@@ -1124,8 +1124,10 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 .tv-head-right { text-align: right; }
 .tv-clock { font-size: 2.3rem; font-weight: 700; line-height: 1.1; letter-spacing: 0.01em; color: #fff; font-variant-numeric: tabular-nums; }
 .tv-sub { margin-top: 0.25rem; font-size: 0.9rem; color: var(--muted); }
-.tv-exit { display: inline-block; margin-top: 0.3rem; font-size: 0.75rem; color: var(--text-dim); }
-.tv-exit:hover { color: var(--text-soft); text-decoration: none; }
+/* Barrinha de checks 24h do card TV: fina, sem inflar o card */
+.tv-bars { margin-top: 0.55rem; padding: 3px; gap: 1px; background: rgba(2, 6, 17, 0.45); }
+.tv-bars .tl { height: 7px; border-radius: 1px; }
+.tv-card .tv-metrics { margin-top: 0.6rem; }
 .tv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 0.8rem; }
 .tv-card {
   background:
