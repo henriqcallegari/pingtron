@@ -65,6 +65,8 @@ on("POST", "/api/v1/monitors", monitorRoutes.createMonitor, true);
 on("GET", "/api/v1/monitors/:id", monitorRoutes.getMonitor, true);
 on("PUT", "/api/v1/monitors/:id", monitorRoutes.updateMonitor, true);
 on("DELETE", "/api/v1/monitors/:id", monitorRoutes.deleteMonitor, true);
+on("POST", "/api/v1/monitors/bulk", monitorRoutes.bulkMonitors, true);
+on("POST", "/api/v1/monitors/:id/clone", monitorRoutes.cloneMonitor, true);
 on("POST", "/api/v1/monitors/:id/pause", monitorRoutes.pauseMonitor, true);
 on("POST", "/api/v1/monitors/:id/resume", monitorRoutes.resumeMonitor, true);
 on("POST", "/api/v1/monitors/:id/check-now", monitorRoutes.checkNow, true);

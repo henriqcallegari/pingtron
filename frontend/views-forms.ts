@@ -145,6 +145,10 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
         </select>
       </label>
 
+      <label>Tags <span class="muted">(separadas por vírgula — filtrar no dashboard)</span>
+        <input name="tags" type="text" maxlength="500" value="${esc(v.tags ?? "")}" placeholder="produção, cliente-x" />
+      </label>
+
       <fieldset class="fieldset">
         <legend>Alertas</legend>
         <label class="check-label"><input type="checkbox" name="alert_enabled" ${v.alert_enabled ? "checked" : ""} /> Ativar alertas de queda/recuperação</label>
@@ -251,6 +255,7 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
       failure_threshold: int("failure_threshold", 1),
       response_threshold_ms: get("response_threshold_ms") === "" ? null : int("response_threshold_ms", 0),
       reminder_minutes: int("reminder_minutes", 0),
+      tags: get("tags"),
       alert_enabled: form.elements.namedItem("alert_enabled") instanceof HTMLInputElement && (form.elements.namedItem("alert_enabled") as HTMLInputElement).checked,
       project_id: get("project_id") || undefined,
     };

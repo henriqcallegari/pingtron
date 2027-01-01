@@ -914,6 +914,15 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
   gap: 0.6rem;
 }
 .tile-head strong { font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-check-wrap { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.tile-check { width: 16px; height: 16px; flex: none; cursor: pointer; accent-color: var(--cyan); }
+.bulk-bar {
+  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  margin-bottom: 0.9rem; padding: 0.6rem 0.9rem;
+  border: 1px solid var(--primary-border); background: var(--primary-soft);
+  border-radius: var(--radius-sm); font-size: 0.85rem;
+}
+.bulk-bar[hidden] { display: none; }
 .tile-meta {
   display: flex;
   justify-content: space-between;

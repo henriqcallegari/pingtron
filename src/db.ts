@@ -51,6 +51,7 @@ export interface MonitorRow {
   slow_since: number | null;
   reminder_minutes: number;
   last_reminder_at: number | null;
+  tags: string;
   failure_count: number;
   is_down: number;
   down_since: number | null;
@@ -140,6 +141,8 @@ export function monitorOut(m: MonitorRow, extra: Record<string, unknown> = {}): 
     slow_since: m.slow_since ? new Date(m.slow_since).toISOString() : null,
     reminder_minutes: m.reminder_minutes ?? 0,
     last_reminder_at: m.last_reminder_at ? new Date(m.last_reminder_at).toISOString() : null,
+    tags: m.tags ?? "",
+    tags_list: (m.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean),
     is_down: m.is_down === 1,
     down_since: m.down_since ? new Date(m.down_since).toISOString() : null,
     status: m.last_status === null ? null : m.last_status === 1,

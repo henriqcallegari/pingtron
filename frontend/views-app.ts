@@ -58,6 +58,14 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
       <select id="status-filter">
         <option value="">Todos os status</option><option value="up">Up</option><option value="down">Down</option><option value="paused">Pausados</option>
       </select>
+      ${(() => { const tags = [...new Set(monitors.flatMap((m: any) => (m.tags_list ?? []) as string[]))].sort(); return tags.length ? `<select id="tag-filter"><option value="">Todas as tags</option>${tags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select>` : ""; })()}
+    </div>
+    <div class="bulk-bar" id="bulk-bar" hidden>
+      <strong id="bulk-count"></strong>
+      <button class="btn btn-ghost btn-sm" id="bulk-pause" type="button">Pausar</button>
+      <button class="btn btn-ghost btn-sm" id="bulk-resume" type="button">Retomar</button>
+      <button class="btn btn-danger btn-sm" id="bulk-delete" type="button">Excluir</button>
+      <button class="btn btn-ghost btn-sm" id="bulk-clear" type="button">Limpar seleção</button>
     </div>
     <div class="monitor-grid" id="monitor-grid">
       ${monitors.length === 0 ? `<div class="card empty"><h3>Nenhum monitor ainda</h3><p class="muted">Crie seu primeiro monitor para começar a receber alertas quando algo cair.</p><a class="btn btn-primary" href="/app/monitors/new">Criar monitor</a></div>` : ""}
@@ -70,8 +78,10 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
   const renderCards = () => {
     const q = (root.querySelector<HTMLInputElement>("#filter-input")?.value ?? "").toLowerCase();
     const sf = root.querySelector<HTMLSelectElement>("#status-filter")?.value ?? "";
+    const tf = root.querySelector<HTMLSelectElement>("#tag-filter")?.value ?? "";
     const filtered = monitors.filter((m: any) => {
-      if (q && !`${m.name} ${m.target} ${m.type}`.toLowerCase().includes(q)) return false;
+      if (tf && !(m.tags_list ?? []).includes(tf)) return false;
+      if (q && !`${m.name} ${m.target} ${m.type} ${(m.tags_list ?? []).join(" ")}`.toLowerCase().includes(q)) return false;
       if (sf === "up" && !(m.status === true && !m.is_paused)) return false;
       if (sf === "down" && !(m.status === false && !m.is_paused)) return false;
       if (sf === "paused" && !m.is_paused) return false;
@@ -87,7 +97,7 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
               (m: any) => `
         <a class="card monitor-tile ${m.is_down ? "tile-down" : ""}" href="/app/monitors/${m.id}">
           <div class="tile-head">
-            <strong>${esc(m.name)}</strong>${statusPill(m)}
+            <span class="tile-check-wrap"><input type="checkbox" class="tile-check" data-id="${m.id}" aria-label="Selecionar ${esc(m.name)}" /><strong>${esc(m.name)}</strong></span>${statusPill(m)}
           </div>
           <div class="mono muted small">${esc(TYPE_LABEL[m.type] ?? m.type)} · ${esc(m.target || "—")}</div>
           <div class="tile-meta">
@@ -104,6 +114,46 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
   renderCards();
   root.querySelector("#filter-input")?.addEventListener("input", renderCards);
   root.querySelector("#status-filter")?.addEventListener("change", renderCards);
+  root.querySelector("#tag-filter")?.addEventListener("change", renderCards);
+
+  // Bulk selection: checkboxes inside tiles (tiles are <a> — stop the click
+  // from navigating, then reflect the selection in the bulk bar).
+  const bulkBar = root.querySelector<HTMLElement>("#bulk-bar");
+  const selectedIds = () =>
+    [...grid.querySelectorAll<HTMLInputElement>(".tile-check:checked")].map((c) => c.dataset.id!).filter(Boolean);
+  const updateBulkBar = () => {
+    const ids = selectedIds();
+    if (bulkBar) bulkBar.hidden = ids.length === 0;
+    const count = root.querySelector<HTMLElement>("#bulk-count");
+    if (count) count.textContent = `${ids.length} selecionado${ids.length > 1 ? "s" : ""}`;
+  };
+  grid.addEventListener("click", (ev) => {
+    const check = (ev.target as HTMLElement).closest<HTMLInputElement>(".tile-check");
+    if (!check) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    check.checked = !check.checked;
+    updateBulkBar();
+  });
+  const runBulk = async (action: "pause" | "resume" | "delete") => {
+    const ids = selectedIds();
+    if (!ids.length) return;
+    if (action === "delete" && !confirm(`Excluir ${ids.length} monitor(es) e todo o histórico? Esta ação não pode ser desfeita.`)) return;
+    try {
+      const res = await api("/monitors/bulk", "POST", { ids, action });
+      toast(action === "delete" ? `${res.affected} monitor(es) excluído(s)` : action === "pause" ? `${res.affected} monitor(es) pausado(s)` : `${res.affected} monitor(es) retomado(s)`);
+      await renderDashboard(root, me);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro na ação em massa", "err");
+    }
+  };
+  root.querySelector("#bulk-pause")?.addEventListener("click", () => void runBulk("pause"));
+  root.querySelector("#bulk-resume")?.addEventListener("click", () => void runBulk("resume"));
+  root.querySelector("#bulk-delete")?.addEventListener("click", () => void runBulk("delete"));
+  root.querySelector("#bulk-clear")?.addEventListener("click", () => {
+    grid.querySelectorAll<HTMLInputElement>(".tile-check").forEach((c) => (c.checked = false));
+    updateBulkBar();
+  });
 }
 
 async function renderMonitorDetail(root: HTMLElement, me: any, id: string, days = 30): Promise<void> {
@@ -126,6 +176,7 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string, days 
         <button class="btn btn-ghost" id="check-now-btn" type="button" ${m.type === "heartbeat" ? "disabled" : ""}><span class="btn-icon" aria-hidden="true">▶</span>Verificar agora</button>
         ${m.is_paused ? `<button class="btn btn-primary" id="resume-btn" type="button">Retomar</button>` : `<button class="btn btn-ghost" id="pause-btn" type="button">Pausar</button>`}
         <a class="btn btn-ghost" href="/app/monitors/${m.id}/edit">Editar</a>
+        <button class="btn btn-ghost" id="clone-btn" type="button">Clonar</button>
         <button class="btn btn-ghost" id="report-btn" type="button">Relatório SLA (CSV)</button>
         <button class="btn btn-danger" id="delete-btn" type="button">Excluir</button>
       </div>
@@ -232,6 +283,15 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string, days 
       toast("Relatório SLA baixado");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao gerar relatório", "err");
+    }
+  });
+  root.querySelector("#clone-btn")?.addEventListener("click", async () => {
+    try {
+      const copy = await api(`/monitors/${encodeURIComponent(id)}/clone`, "POST", {});
+      toast("Monitor clonado");
+      navigate(`/app/monitors/${copy.id}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao clonar monitor", "err");
     }
   });
   root.querySelector("#check-now-btn")?.addEventListener("click", async () => {
