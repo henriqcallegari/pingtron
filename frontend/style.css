@@ -883,8 +883,8 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 /* ========= MONITOR GRID ========= */
 .monitor-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(262px, 100%), 1fr));
+  gap: 0.75rem;
 }
 .monitor-tile {
   display: flex;
@@ -1009,6 +1009,14 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 .status-banner.banner-down,
 .status-banner.is-down { border-left-color: var(--red); background: rgba(239, 68, 68, 0.07); }
 .status-list { display: flex; flex-direction: column; gap: 0.85rem; min-width: 0; }
+/* Status page normal: grade compacta (4–5 cards/linha) — com 100 monitores
+   a coluna única vira scroll infinito. */
+.status-page { max-width: 1560px; }
+.status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 0.8rem; min-width: 0; }
+.tv-incident {
+  margin-top: 0.55rem; font-size: 0.72rem; color: var(--red-text); opacity: 0.85;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .monitor-card { padding: 1.1rem 1.25rem; min-width: 0; }
 .monitor-head {
   display: flex;

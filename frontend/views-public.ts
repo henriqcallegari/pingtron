@@ -260,6 +260,28 @@ function timelineBars(values: unknown): string {
   return html;
 }
 
+/** Card compacto de monitor (modo TV e status page normal compartilham). */
+function statusCardHtml(m: any): string {
+  const isDown = m.status === false;
+  const state = m.is_paused ? "paused" : isDown ? "down" : m.status === true ? "up" : "none";
+  const stateLabel = state === "up" ? "ONLINE" : state === "down" ? "OFFLINE" : state === "paused" ? "PAUSADO" : "SEM DADOS";
+  const pct = Number(m.uptime_30d ?? 0);
+  const resp = m.avg_response_ms ?? m.response ?? m.last_response_time_ms;
+  const lastIncident = m.recent_incidents?.[0];
+  return `
+          <section class="tv-card tv-st-${state}">
+            <div class="tv-card-top"><span class="tv-dot"></span><span class="tv-state">${stateLabel}</span></div>
+            <h2 class="tv-name">${esc(m.name)}</h2>
+            <p class="tv-url">${TV_GLOBE}<span>${esc(m.target || m.url || "")}</span></p>
+            <div class="timeline tv-bars" role="img" aria-label="Checks das últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
+            <div class="tv-metrics">
+              <div><span class="tv-label">Uptime</span><strong class="mono ${tvUptimeClass(pct, isDown)}">${pct.toFixed(2)}%</strong></div>
+              <div class="tv-metric-r"><span class="tv-label">Resposta</span><strong class="mono">${resp != null ? `${Math.round(Number(resp))}ms` : "—"}</strong></div>
+            </div>
+            ${lastIncident ? `<p class="tv-incident" title="Incidente em ${esc(fmtDate(lastIncident.started_at))}">Último incidente: ${esc(fmtDate(lastIncident.started_at))}${lastIncident.duration_seconds ? ` (${Math.round(lastIncident.duration_seconds / 60)} min)` : ""}</p>` : ""}
+          </section>`;
+}
+
 /** Modo TV: mural fullscreen pra telão de NOC (modelo: cards compactos,
  *  relógio grande, status numa linha só). Auto-refresh de 15s. */
 const TV_GLOBE =
@@ -303,26 +325,7 @@ function renderTvWall(root: HTMLElement, token: string, data: any): void {
         </div>
       </header>
       <div class="tv-grid">
-        ${monitors
-          .map((m: any) => {
-            const isDown = m.status === false;
-            const state = m.is_paused ? "paused" : isDown ? "down" : m.status === true ? "up" : "none";
-            const stateLabel = state === "up" ? "ONLINE" : state === "down" ? "OFFLINE" : state === "paused" ? "PAUSADO" : "SEM DADOS";
-            const pct = Number(m.uptime_30d ?? 0);
-            const resp = m.avg_response_ms ?? m.response ?? m.last_response_time_ms;
-            return `
-          <section class="tv-card tv-st-${state}">
-            <div class="tv-card-top"><span class="tv-dot"></span><span class="tv-state">${stateLabel}</span></div>
-            <h2 class="tv-name">${esc(m.name)}</h2>
-            <p class="tv-url">${TV_GLOBE}<span>${esc(m.target || m.url || "")}</span></p>
-            <div class="timeline tv-bars" role="img" aria-label="Checks das últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
-            <div class="tv-metrics">
-              <div><span class="tv-label">Uptime</span><strong class="mono ${tvUptimeClass(pct, isDown)}">${pct.toFixed(2)}%</strong></div>
-              <div class="tv-metric-r"><span class="tv-label">Resposta</span><strong class="mono">${resp != null ? `${Math.round(Number(resp))}ms` : "—"}</strong></div>
-            </div>
-          </section>`;
-          })
-          .join("")}
+        ${monitors.map(statusCardHtml).join("")}
         ${monitors.length === 0 ? `<div class="card"><p class="muted">Nenhum monitor neste projeto ainda.</p></div>` : ""}
       </div>
     </main>`;
@@ -370,38 +373,13 @@ export async function renderPublicStatus(root: HTMLElement, token: string, tv = 
       <header class="topbar">${logo()}
         <nav class="topbar-actions"><a class="btn btn-ghost" href="/app">Meu painel</a></nav>
       </header>
-      <main class="landing narrow">
+      <main class="landing status-page">
         <h1 class="status-title">${esc(data.project.name)}</h1>
         ${data.project.description ? `<p class="muted">${esc(data.project.description)}</p>` : ""}
         <div class="card status-banner ${data.status_global === "all_operational" ? "is-ok" : data.status_global === "issues_detected" ? "is-down" : "is-none"}"><span class="pill ${overallClass} pill-lg">${esc(overallLabel)}</span>
           <span class="muted">${data.monitors_online}/${data.total_monitors} online · atualizado ${fmtDate(data.last_update_at)}</span>
         </div>
-        <div class="status-list">
-        ${data.monitors
-          .map(
-            (m: any) => `
-          <section class="card monitor-card">
-            <div class="monitor-head">
-              <div>
-                <strong>${esc(m.name)}</strong>
-                <div class="mono muted">${esc(m.target || m.url || "")}</div>
-              </div>
-              <span class="pill ${m.status ? "pill-up" : m.status === false ? "pill-down" : "pill-none"}">${m.status ? "Up" : m.status === false ? "Down" : "Sem dados"}</span>
-            </div>
-            <div class="timeline" role="img" aria-label="Disponibilidade nas últimas 24 horas">${timelineBars(m.timeline_24h)}</div>
-            <div class="timeline-axis"><span>−24h</span><span>agora</span></div>
-            <div class="monitor-meta">
-              <span>Uptime 30d: <strong>${Number(m.uptime_30d ?? 0).toFixed(2)}%</strong></span>
-              <span>SLA mês: <strong>${Number(m.sla ?? m.sla_30d ?? 100).toFixed(2)}%</strong></span>
-              <span>Resp. média: <strong>${m.avg_response_ms ?? m.response ?? 0}ms</strong></span>
-              <span>Último check: <strong>${fmtDate(m.last_checked_at)}</strong></span>
-            </div>
-            ${m.recent_incidents?.length ? `<div class="incidents-mini"><h4>Incidentes recentes</h4>${m.recent_incidents
-              .map((i: any) => `<div class="muted">🔴 ${fmtDate(i.started_at)} → ${fmtDate(i.ended_at)}${i.duration_seconds ? ` (${Math.round(i.duration_seconds / 60)} min)` : ""}</div>`)
-              .join("")}</div>` : ""}
-          </section>`,
-          )
-          .join("")}
+        <div class="status-grid">${data.monitors.map(statusCardHtml).join("")}
         </div>
         ${data.monitors.length === 0 ? `<div class="card"><p class="muted">Nenhum monitor neste projeto ainda.</p></div>` : ""}
         <footer class="footer muted">Powered by Pingtron · gerado em ${fmtDate(data.generated_at)}</footer>
