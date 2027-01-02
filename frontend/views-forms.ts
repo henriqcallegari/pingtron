@@ -325,6 +325,16 @@ export async function renderMonitorForm(root: HTMLElement, me: any, monitor: any
 export async function renderProjects(root: HTMLElement, me: any): Promise<void> {
   const projects = await api("/projects").catch(() => []);
   const origin = window.location.origin;
+  const membersByProject: Record<string, any[]> = {};
+  await Promise.all(
+    projects.map(async (p: any) => {
+      try {
+        membersByProject[p.id] = await api(`/projects/${encodeURIComponent(p.id)}/members`);
+      } catch {
+        membersByProject[p.id] = [];
+      }
+    }),
+  );
 
   const content = `
     <div class="page-head"><div><h1>Projetos &amp; Status Pages</h1>
@@ -344,7 +354,7 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
       ${projects.map((p: any) => `
       <section class="card" data-project="${p.id}">
         <div class="monitor-head">
-          <div><strong>${esc(p.name)}</strong><div class="muted small">${esc(p.description ?? "")} · ${p.monitors_count ?? 0} monitores</div></div>
+          <div><strong>${esc(p.name)}</strong><div class="muted small">${esc(p.description ?? "")} · ${p.monitors_count ?? 0} monitores${p.my_role && p.my_role !== "owner" ? ` · meu papel: ${esc(p.my_role)}` : ""}</div></div>
           <span class="pill ${p.is_public ? "pill-up" : "pill-none"}">${p.is_public ? "Pública" : "Privada"}</span>
         </div>
         <div class="copy-row">
@@ -366,12 +376,18 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
           </div>
         </form>
         <div class="head-actions">
-          <button class="btn btn-ghost btn-sm" data-edit-toggle="${p.id}" type="button">Editar nome/descrição</button>
-          <button class="btn btn-ghost btn-sm" data-toggle-public="${p.id}" type="button">${p.is_public ? "Tornar privada" : "Tornar pública"}</button>
-          <button class="btn btn-ghost btn-sm" data-rotate="${p.id}" type="button">Rotacionar token</button>
+          ${p.is_owner || p.my_role === "editor" ? `<button class="btn btn-ghost btn-sm" data-edit-toggle="${p.id}" type="button">Editar nome/descrição</button>` : ""}
+          ${p.is_owner ? `<button class="btn btn-ghost btn-sm" data-toggle-public="${p.id}" type="button">${p.is_public ? "Tornar privada" : "Tornar pública"}</button>
+          <button class="btn btn-ghost btn-sm" data-rotate="${p.id}" type="button">Rotacionar token</button>` : ""}
           <button class="btn btn-ghost btn-sm" data-report-project="${p.id}" type="button">Relatório SLA (CSV)</button>
-          <button class="btn btn-danger btn-sm" data-delete-project="${p.id}" type="button">Excluir projeto</button>
+          ${p.is_owner ? `<button class="btn btn-danger btn-sm" data-delete-project="${p.id}" type="button">Excluir projeto</button>` : ""}
         </div>
+        ${(membersByProject[p.id]?.length || p.is_owner) ? `
+        <div class="members-block">
+          <strong class="small">Equipe</strong>
+          ${(membersByProject[p.id] ?? []).map((mm: any) => `<span class="member-row"><span class="mono">${esc(mm.email)}</span><span class="pill ${mm.role === "editor" ? "pill-upd" : "pill-none"}">${mm.role}</span>${p.is_owner ? `<button class="btn btn-ghost btn-sm" data-remove-member="${p.id}:${mm.user_id}" type="button">Remover</button>` : ""}</span>`).join("")}
+          ${p.is_owner ? `<form class="form-row" data-invite-form="${p.id}"><input type="email" name="email" required placeholder="email@empresa.com" aria-label="Email do convidado" /><select name="role" aria-label="Papel"><option value="viewer">Visualizador</option><option value="editor">Editor</option></select><button class="btn btn-ghost btn-sm" type="submit">Convidar</button></form>` : ""}
+        </div>` : ""}
       </section>`).join("")}
     </div>`;
 
@@ -456,6 +472,34 @@ export async function renderProjects(root: HTMLElement, me: any): Promise<void> 
         await downloadCsv(`/projects/${encodeURIComponent(btn.dataset.reportProject!)}/report.csv?days=30`, "pingtron-sla-projeto-30d.csv");
       } catch (err) {
         toast(err instanceof Error ? err.message : "Erro ao gerar relatório", "err");
+      }
+    });
+  });
+  root.querySelectorAll<HTMLFormElement>("[data-invite-form]").forEach((form) => {
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const projectId = form.dataset.inviteForm!;
+      const email = (form.elements.namedItem("email") as HTMLInputElement).value.trim();
+      const role = (form.elements.namedItem("role") as HTMLSelectElement).value;
+      try {
+        await api(`/projects/${encodeURIComponent(projectId)}/members`, "POST", { email, role });
+        toast("Membro convidado");
+        await renderProjects(root, me);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "Erro ao convidar", "err");
+      }
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-remove-member]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const [projectId, userId] = (btn.dataset.removeMember ?? "").split(":");
+      if (!confirm("Remover este membro do projeto?")) return;
+      try {
+        await api(`/projects/${encodeURIComponent(projectId!)}/members/${encodeURIComponent(userId!)}`, "DELETE");
+        toast("Membro removido");
+        await renderProjects(root, me);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "Erro ao remover membro", "err");
       }
     });
   });

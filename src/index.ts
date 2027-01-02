@@ -9,6 +9,7 @@ import * as projectRoutes from "./routes/projects";
 import * as publicRoutes from "./routes/public";
 import * as maintenanceRoutes from "./routes/maintenance";
 import * as reportRoutes from "./routes/reports";
+import * as memberRoutes from "./routes/members";
 
 interface Route {
   method: string;
@@ -62,6 +63,9 @@ on("PUT", "/api/v1/projects/:id", projectRoutes.updateProject, true);
 on("DELETE", "/api/v1/projects/:id", projectRoutes.deleteProject, true);
 on("PUT", "/api/v1/projects/:id/status-page", projectRoutes.updateStatusPage, true);
 on("POST", "/api/v1/projects/:id/status-page/rotate-token", projectRoutes.rotatePublicToken, true);
+on("GET", "/api/v1/projects/:id/members", memberRoutes.listMembers, true);
+on("POST", "/api/v1/projects/:id/members", memberRoutes.inviteMember, true);
+on("DELETE", "/api/v1/projects/:id/members/:userId", memberRoutes.removeMember, true);
 
 // monitors (order matters: literal segments before :id where ambiguous)
 on("GET", "/api/v1/monitors", monitorRoutes.listMonitors, true);

@@ -146,6 +146,7 @@ export function monitorOut(m: MonitorRow, extra: Record<string, unknown> = {}): 
     last_reminder_at: m.last_reminder_at ? new Date(m.last_reminder_at).toISOString() : null,
     tags: m.tags ?? "",
     tags_list: (m.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean),
+    access_role: (m as MonitorRow & { access_role?: string }).access_role ?? "owner",
     is_down: m.is_down === 1,
     down_since: m.down_since ? new Date(m.down_since).toISOString() : null,
     status: m.last_status === null ? null : m.last_status === 1,
@@ -176,6 +177,7 @@ export function monitorOut(m: MonitorRow, extra: Record<string, unknown> = {}): 
 }
 
 export function projectOut(p: ProjectRow, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const role = (p as ProjectRow & { access_role?: string }).access_role ?? "owner";
   return {
     id: p.id,
     name: p.name,
@@ -183,6 +185,9 @@ export function projectOut(p: ProjectRow, extra: Record<string, unknown> = {}): 
     slug: p.slug,
     public_token: p.public_token,
     is_public: p.is_public === 1,
+    my_role: role,
+    is_owner: role === "owner",
+    user_id: p.user_id,
     created_at: new Date(p.created_at).toISOString(),
     ...extra,
   };

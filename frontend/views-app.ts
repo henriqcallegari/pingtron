@@ -97,7 +97,7 @@ async function renderDashboard(root: HTMLElement, me: any): Promise<void> {
               (m: any) => `
         <a class="card monitor-tile ${m.is_down ? "tile-down" : ""}" href="/app/monitors/${m.id}">
           <div class="tile-head">
-            <span class="tile-check-wrap"><input type="checkbox" class="tile-check" data-id="${m.id}" aria-label="Selecionar ${esc(m.name)}" /><strong>${esc(m.name)}</strong></span>${statusPill(m)}
+            <span class="tile-check-wrap">${m.access_role === "viewer" ? "" : `<input type="checkbox" class="tile-check" data-id="${m.id}" aria-label="Selecionar ${esc(m.name)}" />`}<strong>${esc(m.name)}</strong></span>${statusPill(m)}
           </div>
           <div class="mono muted small">${esc(TYPE_LABEL[m.type] ?? m.type)} · ${esc(m.target || "—")}</div>
           <div class="tile-meta">
@@ -173,12 +173,12 @@ async function renderMonitorDetail(root: HTMLElement, me: any, id: string, days 
         <p class="mono muted">${esc(TYPE_LABEL[m.type] ?? m.type)} · ${esc(m.target || "(push — sem destino)")}</p>
       </div>
       <div class="head-actions">
-        <button class="btn btn-ghost" id="check-now-btn" type="button" ${m.type === "heartbeat" ? "disabled" : ""}><span class="btn-icon" aria-hidden="true">▶</span>Verificar agora</button>
+        ${m.access_role === "viewer" ? "" : `<button class="btn btn-ghost" id="check-now-btn" type="button" ${m.type === "heartbeat" ? "disabled" : ""}><span class="btn-icon" aria-hidden="true">▶</span>Verificar agora</button>
         ${m.is_paused ? `<button class="btn btn-primary" id="resume-btn" type="button">Retomar</button>` : `<button class="btn btn-ghost" id="pause-btn" type="button">Pausar</button>`}
         <a class="btn btn-ghost" href="/app/monitors/${m.id}/edit">Editar</a>
-        <button class="btn btn-ghost" id="clone-btn" type="button">Clonar</button>
+        <button class="btn btn-ghost" id="clone-btn" type="button">Clonar</button>`}
         <button class="btn btn-ghost" id="report-btn" type="button">Relatório SLA (CSV)</button>
-        <button class="btn btn-danger" id="delete-btn" type="button">Excluir</button>
+        ${m.access_role === "owner" ? `<button class="btn btn-danger" id="delete-btn" type="button">Excluir</button>` : ""}
       </div>
     </div>
 

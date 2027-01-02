@@ -1,5 +1,5 @@
 import { HttpError } from "../env";
-import { getOwnedProject, slugify } from "../owned";
+import { getOwnedProject, requireProjectRole, slugify } from "../owned";
 import { newId, nowMs, projectOut, type ProjectRow } from "../db";
 import { json, obj, optBool, optString, reqString, type Handler } from "../http";
 
@@ -18,8 +18,14 @@ async function uniqueSlug(env: CtxEnv, userId: string, name: string, exceptId?: 
 type CtxEnv = { DB: D1Database };
 
 export const listProjects: Handler = async (ctx) => {
-  const res = await ctx.env.DB.prepare("SELECT * FROM projects WHERE user_id = ? ORDER BY created_at ASC")
-    .bind(ctx.userId!)
+  const res = await ctx.env.DB.prepare(
+    `SELECT p.*, CASE WHEN p.user_id = ? THEN 'owner' ELSE pm.role END AS access_role
+       FROM projects p
+       LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
+      WHERE p.user_id = ? OR pm.user_id IS NOT NULL
+      ORDER BY p.created_at ASC`,
+  )
+    .bind(ctx.userId!, ctx.userId!, ctx.userId!)
     .all<ProjectRow>();
   const out = [];
   for (const p of res.results) {
@@ -55,7 +61,7 @@ export const createProject: Handler = async (ctx) => {
 };
 
 export const updateProject: Handler = async (ctx) => {
-  const project = await getOwnedProject(ctx.env, ctx.userId!, ctx.params.id!);
+  const project = await requireProjectRole(ctx.env, ctx.userId!, ctx.params.id!, "editor");
   const body = obj(ctx.body);
   const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 120) : project.name;
   // description presente (inclusive "") substitui; ausente mantém. null não é texto => mantém.
@@ -67,7 +73,7 @@ export const updateProject: Handler = async (ctx) => {
         : project.description;
   const slug =
     typeof body.name === "string" && body.name.trim() && name !== project.name
-      ? await uniqueSlug(ctx.env, ctx.userId!, name, project.id)
+      ? await uniqueSlug(ctx.env, project.user_id, name, project.id)
       : project.slug;
   await ctx.env.DB.prepare("UPDATE projects SET name = ?, description = ?, slug = ? WHERE id = ?")
     .bind(name, description, slug, project.id)
@@ -76,7 +82,7 @@ export const updateProject: Handler = async (ctx) => {
 };
 
 export const deleteProject: Handler = async (ctx) => {
-  const project = await getOwnedProject(ctx.env, ctx.userId!, ctx.params.id!);
+  const project = await requireProjectRole(ctx.env, ctx.userId!, ctx.params.id!, "owner");
   // D1 does not guarantee FK cascade enforcement in every context: delete explicitly (ids first).
   const monitors = await ctx.env.DB.prepare("SELECT id FROM monitors WHERE project_id = ?")
     .bind(project.id)
@@ -84,15 +90,17 @@ export const deleteProject: Handler = async (ctx) => {
   for (const m of monitors.results) {
     await ctx.env.DB.prepare("DELETE FROM checks WHERE monitor_id = ?").bind(m.id).run();
     await ctx.env.DB.prepare("DELETE FROM incidents WHERE monitor_id = ?").bind(m.id).run();
+    await ctx.env.DB.prepare("DELETE FROM alert_deliveries WHERE monitor_id = ?").bind(m.id).run();
     await ctx.env.DB.prepare("DELETE FROM monitors WHERE id = ?").bind(m.id).run();
   }
+  await ctx.env.DB.prepare("DELETE FROM project_members WHERE project_id = ?").bind(project.id).run();
   await ctx.env.DB.prepare("DELETE FROM maintenance_windows WHERE project_id = ?").bind(project.id).run();
   await ctx.env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(project.id).run();
   return new Response(null, { status: 204 });
 };
 
 export const updateStatusPage: Handler = async (ctx) => {
-  const project = await getOwnedProject(ctx.env, ctx.userId!, ctx.params.id!);
+  const project = await requireProjectRole(ctx.env, ctx.userId!, ctx.params.id!, "owner");
   const body = obj(ctx.body);
   const isPublic = optBool(body, "is_public", project.is_public === 1);
   await ctx.env.DB.prepare("UPDATE projects SET is_public = ? WHERE id = ?")
@@ -106,7 +114,7 @@ export const updateStatusPage: Handler = async (ctx) => {
 };
 
 export const rotatePublicToken: Handler = async (ctx) => {
-  const project = await getOwnedProject(ctx.env, ctx.userId!, ctx.params.id!);
+  const project = await requireProjectRole(ctx.env, ctx.userId!, ctx.params.id!, "owner");
   const token = crypto.randomUUID();
   await ctx.env.DB.prepare("UPDATE projects SET public_token = ? WHERE id = ?").bind(token, project.id).run();
   if (!token) throw new HttpError(500, "Falha ao rotacionar token");

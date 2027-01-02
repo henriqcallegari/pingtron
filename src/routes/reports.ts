@@ -2,6 +2,7 @@ import { HttpError, type Env } from "../env";
 import { nowMs } from "../db";
 import { queryInt, type Handler } from "../http";
 import { sendTransactionalEmail } from "../mail";
+import { getAccessibleMonitor, getAccessibleProject } from "../owned";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -27,8 +28,14 @@ function csvField(v: string | number): string {
 }
 
 async function loadMonitors(env: Env, userId: string, filter: { monitorId?: string; projectId?: string }): Promise<MonitorLite[]> {
-  let sql = "SELECT id, name, type, target FROM monitors WHERE user_id = ?";
-  const binds: string[] = [userId];
+  // With an explicit monitor/project filter the caller has already been
+  // authorized (owner/member), so don't re-filter by creator user_id —
+  // shared-project monitors may have been created by an editor.
+  const scoped = !!(filter.monitorId || filter.projectId);
+  let sql = scoped
+    ? "SELECT id, name, type, target FROM monitors WHERE 1 = 1"
+    : "SELECT id, name, type, target FROM monitors WHERE user_id = ?";
+  const binds: string[] = scoped ? [] : [userId];
   if (filter.monitorId) {
     sql += " AND id = ?";
     binds.push(filter.monitorId);
@@ -49,23 +56,25 @@ async function buildRows(env: Env, userId: string, monitors: MonitorLite[], days
   const ids = monitors.map((m) => m.id);
   const placeholders = ids.map(() => "?").join(", ");
 
+  // Scoped by monitor_id only: shared-project monitors may belong (in
+  // checks/incidents rows) to the member who created them, not the owner.
   const daily = await env.DB.prepare(
     `SELECT monitor_id, CAST(checked_at / ${DAY_MS} AS INTEGER) AS day,
             COUNT(*) AS total, COALESCE(SUM(status), 0) AS ok
-       FROM checks WHERE user_id = ? AND checked_at >= ? AND monitor_id IN (${placeholders})
+       FROM checks WHERE checked_at >= ? AND monitor_id IN (${placeholders})
       GROUP BY monitor_id, day ORDER BY day ASC`,
   )
-    .bind(userId, since, ...ids)
+    .bind(since, ...ids)
     .all<{ monitor_id: string; day: number; total: number; ok: number }>();
 
   const inc = await env.DB.prepare(
     `SELECT monitor_id, CAST(started_at / ${DAY_MS} AS INTEGER) AS day,
             COUNT(*) AS n,
             COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ended_at - started_at ELSE (? - started_at) END), 0) AS downtime_ms
-       FROM incidents WHERE user_id = ? AND started_at >= ? AND monitor_id IN (${placeholders})
+       FROM incidents WHERE started_at >= ? AND monitor_id IN (${placeholders})
       GROUP BY monitor_id, day`,
   )
-    .bind(nowMs(), userId, since, ...ids)
+    .bind(nowMs(), since, ...ids)
     .all<{ monitor_id: string; day: number; n: number; downtime_ms: number }>();
 
   const byMonitor = new Map(monitors.map((m) => [m.id, m]));
@@ -126,20 +135,17 @@ function csvResponse(csv: string, filename: string): Response {
 
 export const monitorReportCsv: Handler = async (ctx) => {
   const days = queryInt(new URL(ctx.request.url), "days", 30, 1, 90);
-  const monitors = await loadMonitors(ctx.env, ctx.userId!, { monitorId: ctx.params.id! });
-  if (monitors.length === 0) throw new HttpError(404, "Monitor não encontrado", "not_found");
-  const rows = await buildRows(ctx.env, ctx.userId!, monitors, days);
-  return csvResponse(toCsv(rows), `pingtron-sla-${monitors[0].id.slice(0, 8)}-${days}d.csv`);
+  const { monitor } = await getAccessibleMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitors = await loadMonitors(ctx.env, ctx.userId!, { monitorId: monitor.id });
+  const rows = await buildRows(ctx.env, monitor.user_id, monitors, days);
+  return csvResponse(toCsv(rows), `pingtron-sla-${monitor.id.slice(0, 8)}-${days}d.csv`);
 };
 
 export const projectReportCsv: Handler = async (ctx) => {
   const days = queryInt(new URL(ctx.request.url), "days", 30, 1, 90);
-  const project = await ctx.env.DB.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?")
-    .bind(ctx.params.id!, ctx.userId!)
-    .first<{ id: string }>();
-  if (!project) throw new HttpError(404, "Projeto não encontrado", "not_found");
-  const monitors = await loadMonitors(ctx.env, ctx.userId!, { projectId: ctx.params.id! });
-  const rows = await buildRows(ctx.env, ctx.userId!, monitors, days);
+  const { project } = await getAccessibleProject(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitors = await loadMonitors(ctx.env, ctx.userId!, { projectId: project.id });
+  const rows = await buildRows(ctx.env, project.user_id, monitors, days);
   return csvResponse(toCsv(rows), `pingtron-sla-projeto-${days}d.csv`);
 };
 

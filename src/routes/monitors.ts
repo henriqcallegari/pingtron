@@ -1,6 +1,6 @@
 import { HttpError, maxMonitors, type Env } from "../env";
 import { parseHeadersInput } from "../headers";
-import { getOwnedMonitor, getOwnedProject } from "../owned";
+import { getOwnedMonitor, getOwnedProject, requireMonitorRole, requireProjectRole, type AccessRole } from "../owned";
 import { incidentOut, iso, monitorOut, newId, nowMs, type CheckRow, type MonitorRow, type MonitorType } from "../db";
 import { runCheck } from "../checks";
 import { processResult } from "../cron";
@@ -206,17 +206,21 @@ async function ensureDefaultProject(env: Env, userId: string): Promise<string> {
 export const listMonitors: Handler = async (ctx) => {
   const url = new URL(ctx.request.url);
   const projectId = url.searchParams.get("project_id");
-  let res;
   if (projectId) {
     await getOwnedProject(ctx.env, ctx.userId!, projectId);
-    res = await ctx.env.DB.prepare("SELECT * FROM monitors WHERE user_id = ? AND project_id = ? ORDER BY created_at ASC")
-      .bind(ctx.userId!, projectId)
-      .all<MonitorRow>();
-  } else {
-    res = await ctx.env.DB.prepare("SELECT * FROM monitors WHERE user_id = ? ORDER BY created_at ASC")
-      .bind(ctx.userId!)
-      .all<MonitorRow>();
   }
+  const binds: string[] = [ctx.userId!, ctx.userId!, ctx.userId!, ctx.userId!, ctx.userId!];
+  let sql = `SELECT m.*, CASE WHEN m.user_id = ? OR p.user_id = ? THEN 'owner' ELSE pm.role END AS access_role
+       FROM monitors m
+       LEFT JOIN projects p ON p.id = m.project_id
+       LEFT JOIN project_members pm ON pm.project_id = m.project_id AND pm.user_id = ?
+      WHERE (m.user_id = ? OR p.user_id = ? OR pm.user_id IS NOT NULL)`;
+  if (projectId) {
+    sql += " AND m.project_id = ?";
+    binds.push(projectId);
+  }
+  sql += " ORDER BY m.created_at ASC";
+  const res = await ctx.env.DB.prepare(sql).bind(...binds).all<MonitorRow>();
   const statusFilter = url.searchParams.get("status");
   const tagFilter = url.searchParams.get("tag")?.toLowerCase() ?? "";
   const out = [];
@@ -243,7 +247,7 @@ export const createMonitor: Handler = async (ctx) => {
   const input = parseInput(ctx);
   let projectId: string | null = typeof body.project_id === "string" ? body.project_id : null;
   if (projectId) {
-    await getOwnedProject(ctx.env, ctx.userId!, projectId);
+    await requireProjectRole(ctx.env, ctx.userId!, projectId, "editor");
   } else {
     projectId = await ensureDefaultProject(ctx.env, ctx.userId!);
   }
@@ -337,12 +341,12 @@ export const getMonitor: Handler = async (ctx) => {
 };
 
 export const updateMonitor: Handler = async (ctx) => {
-  const existing = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const existing = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "editor");
   const body = obj(ctx.body);
 
   let projectId = existing.project_id;
   if (typeof body.project_id === "string") {
-    await getOwnedProject(ctx.env, ctx.userId!, body.project_id);
+    await requireProjectRole(ctx.env, ctx.userId!, body.project_id, "editor");
     projectId = body.project_id;
   } else if (body.project_id === null) {
     projectId = null;
@@ -375,7 +379,7 @@ export const updateMonitor: Handler = async (ctx) => {
 };
 
 export const deleteMonitor: Handler = async (ctx) => {
-  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitor = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "owner");
   await ctx.env.DB.prepare("DELETE FROM checks WHERE monitor_id = ?").bind(monitor.id).run();
   await ctx.env.DB.prepare("DELETE FROM incidents WHERE monitor_id = ?").bind(monitor.id).run();
   await ctx.env.DB.prepare("DELETE FROM maintenance_windows WHERE monitor_id = ?").bind(monitor.id).run();
@@ -385,7 +389,7 @@ export const deleteMonitor: Handler = async (ctx) => {
 
 /** Clones a monitor (config only — fresh tokens, clean state, due immediately). */
 export const cloneMonitor: Handler = async (ctx) => {
-  const source = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const source = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "editor");
   const countRow = await ctx.env.DB.prepare("SELECT COUNT(*) AS c FROM monitors WHERE user_id = ?")
     .bind(ctx.userId!)
     .first<{ c: number }>();
@@ -404,16 +408,16 @@ export const cloneMonitor: Handler = async (ctx) => {
        last_checked_at, next_check_at, last_heartbeat_at, public_token, alert_enabled, alert_email,
        slack_webhook_url, discord_webhook_url, telegram_chat_id, webhook_url, webhook_headers_json, created_at, updated_at, pagerduty_routing_key)
      SELECT
-       ?, user_id, project_id, name || ' (cópia)', type, target, interval_seconds, timeout_seconds, 0,
+       ?, ?, project_id, name || ' (cópia)', type, target, interval_seconds, timeout_seconds, 0,
        http_method, headers_json, body_text, expected_status_min, expected_status_max, keyword, keyword_negated,
        keyword_case_sensitive, port, dns_record_type, heartbeat_period_seconds, heartbeat_grace_seconds, ?,
        expiry_threshold_days, failure_threshold, response_threshold_ms, NULL, reminder_minutes, NULL, tags,
        0, 0, NULL, NULL, NULL, NULL, NULL,
        NULL, ?, NULL, ?, alert_enabled, alert_email,
        slack_webhook_url, discord_webhook_url, telegram_chat_id, webhook_url, webhook_headers_json, ?, ?, pagerduty_routing_key
-     FROM monitors WHERE id = ? AND user_id = ?`,
+     FROM monitors WHERE id = ?`,
   )
-    .bind(id, crypto.randomUUID(), source.type === "heartbeat" ? null : now, crypto.randomUUID(), now, now, source.id, ctx.userId!)
+    .bind(id, ctx.userId!, crypto.randomUUID(), source.type === "heartbeat" ? null : now, crypto.randomUUID(), now, now, source.id)
     .run();
   const copy = await getOwnedMonitor(ctx.env, ctx.userId!, id);
   return json(await withStats(ctx.env, copy), 201);
@@ -430,16 +434,29 @@ export const bulkMonitors: Handler = async (ctx) => {
     throw new HttpError(400, "Ação inválida. Use: pause, resume, delete", "validation");
   }
 
+  // Resolve access roles once (owner = monitor owner or project owner).
+  const placeholders = ids.map(() => "?").join(", ");
+  const found = await ctx.env.DB.prepare(
+    `SELECT m.id, CASE WHEN m.user_id = ? OR p.user_id = ? THEN 'owner' ELSE pm.role END AS access_role
+       FROM monitors m
+       LEFT JOIN projects p ON p.id = m.project_id
+       LEFT JOIN project_members pm ON pm.project_id = m.project_id AND pm.user_id = ?
+      WHERE m.id IN (${placeholders})`,
+  )
+    .bind(ctx.userId!, ctx.userId!, ctx.userId!, ...ids)
+    .all<{ id: string; access_role: AccessRole | null }>();
+  const roleById = new Map(found.results.filter((r) => r.access_role).map((r) => [r.id, r.access_role as AccessRole]));
+
   const now = nowMs();
   let affected = 0;
   for (const id of ids) {
-    const owned = await ctx.env.DB.prepare("SELECT id FROM monitors WHERE id = ? AND user_id = ?")
-      .bind(id, ctx.userId!)
-      .first<{ id: string }>();
-    if (!owned) continue;
+    const role = roleById.get(id);
+    if (!role) continue;
+    if (action === "delete" && role !== "owner") continue;
+    if (action !== "delete" && role === "viewer") continue;
     if (action === "pause" || action === "resume") {
-      const res = await ctx.env.DB.prepare("UPDATE monitors SET is_paused = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-        .bind(action === "pause" ? 1 : 0, now, id, ctx.userId!)
+      const res = await ctx.env.DB.prepare("UPDATE monitors SET is_paused = ?, updated_at = ? WHERE id = ?")
+        .bind(action === "pause" ? 1 : 0, now, id)
         .run();
       affected += Number(res.meta?.changes ?? 0);
     } else {
@@ -447,7 +464,7 @@ export const bulkMonitors: Handler = async (ctx) => {
       await ctx.env.DB.prepare("DELETE FROM incidents WHERE monitor_id = ?").bind(id).run();
       await ctx.env.DB.prepare("DELETE FROM alert_deliveries WHERE monitor_id = ?").bind(id).run();
       await ctx.env.DB.prepare("DELETE FROM maintenance_windows WHERE monitor_id = ?").bind(id).run();
-      const res = await ctx.env.DB.prepare("DELETE FROM monitors WHERE id = ? AND user_id = ?").bind(id, ctx.userId!).run();
+      const res = await ctx.env.DB.prepare("DELETE FROM monitors WHERE id = ?").bind(id).run();
       affected += Number(res.meta?.changes ?? 0);
     }
   }
@@ -455,13 +472,13 @@ export const bulkMonitors: Handler = async (ctx) => {
 };
 
 export const pauseMonitor: Handler = async (ctx) => {
-  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitor = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "editor");
   await ctx.env.DB.prepare("UPDATE monitors SET is_paused = 1, updated_at = ? WHERE id = ?").bind(nowMs(), monitor.id).run();
   return json(await withStats(ctx.env, { ...monitor, is_paused: 1 }));
 };
 
 export const resumeMonitor: Handler = async (ctx) => {
-  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitor = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "editor");
   const now = nowMs();
   await ctx.env.DB.prepare("UPDATE monitors SET is_paused = 0, next_check_at = ?, updated_at = ? WHERE id = ?")
     .bind(now, now, monitor.id)
@@ -470,7 +487,7 @@ export const resumeMonitor: Handler = async (ctx) => {
 };
 
 export const checkNow: Handler = async (ctx) => {
-  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitor = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "editor");
   if (monitor.type === "heartbeat") {
     throw new HttpError(400, "Monitor heartbeat não é verificado por polling; envie um ping para o endpoint heartbeat", "validation");
   }
@@ -696,7 +713,7 @@ export const heartbeatInfo: Handler = async (ctx) => {
 
 /** Rotaciona o token de heartbeat (a URL antiga pára de funcionar na hora). */
 export const rotateHeartbeatToken: Handler = async (ctx) => {
-  const monitor = await getOwnedMonitor(ctx.env, ctx.userId!, ctx.params.id!);
+  const monitor = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "owner");
   if (monitor.type !== "heartbeat") {
     throw new HttpError(400, "Rotação de token só vale para monitores heartbeat", "validation");
   }
