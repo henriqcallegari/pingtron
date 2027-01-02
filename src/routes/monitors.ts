@@ -394,6 +394,7 @@ export const deleteMonitor: Handler = async (ctx) => {
   const monitor = await requireMonitorRole(ctx.env, ctx.userId!, ctx.params.id!, "owner");
   await ctx.env.DB.prepare("DELETE FROM checks WHERE monitor_id = ?").bind(monitor.id).run();
   await ctx.env.DB.prepare("DELETE FROM incidents WHERE monitor_id = ?").bind(monitor.id).run();
+  await ctx.env.DB.prepare("DELETE FROM alert_deliveries WHERE monitor_id = ?").bind(monitor.id).run();
   await ctx.env.DB.prepare("DELETE FROM maintenance_windows WHERE monitor_id = ?").bind(monitor.id).run();
   await ctx.env.DB.prepare("DELETE FROM monitors WHERE id = ?").bind(monitor.id).run();
   return new Response(null, { status: 204 });

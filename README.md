@@ -78,6 +78,36 @@ npm run deploy                           # build + wrangler deploy
 
 E-mail: o binding `send_email` já está no `wrangler.toml`. Para os envios saírem de verdade, habilite o **Email Sending** numa zona da conta e ajuste a var `EMAIL_FROM` para um endereço de um domínio verificado (o padrão `alerts@pingtron.dev` é placeholder). Sem domínio verificado, os envios são pulados com log (reset/confirmação de senha e alertas de email degradam graciosamente; os demais canais funcionam).
 
+## Operação (produção)
+
+**Backup do D1** (manual, recomendado mensal — único ponto de estado do produto):
+
+```bash
+npx wrangler d1 export pingtron --remote --output=backup-$(date +%F).sql
+```
+
+Restore: crie um banco D1 novo, aplique-o como `pingtron` no `wrangler.toml` (ou execute o SQL exportado sobre um banco vazio via `npx wrangler d1 execute pingtron --remote --file=backup.sql` em ambiente descartável primeiro). Teste o restore num banco descartável antes de confiar nele.
+
+**Rollback de deploy**: `npx wrangler rollback` volta à versão anterior do Worker (código; o schema D1 não volta — migrations são forward-only, por isso toda migration 0006+ é aditiva/nullable ou rebuild com cópia de dados).
+
+**Health/observabilidade**: `GET /api/v1/health`; logs em tempo real com `npx wrangler tail` (observability ligado no `wrangler.toml`); erros do cron aparecem como invocações `scheduled` com erro.
+
+**Variáveis/secrets** (`wrangler secret put NAME` para secrets; `[vars]` no `wrangler.toml` para o resto):
+
+| Nome | Obrigatório | Uso |
+|---|---|---|
+| `JWT_SECRET` | sim | Assinatura de JWT + derivação da chave do TOTP. Sem ele a API falha fechada. |
+| `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET` | não | Login social; sem eles os endpoints respondem 503. |
+| `TELEGRAM_BOT_TOKEN` | não | Canal Telegram (secret). |
+| `EMAIL_FROM` | não | Remetente (exige domínio com Email Sending verificado). |
+| `REQUIRE_EMAIL_VERIFICATION` | não | `"1"` bloqueia login de contas não verificadas. |
+| `ALLOWED_ORIGINS` | não | Origens extras liberadas no CORS (mesma origem sempre liberada). |
+| `PASSWORD_PBKDF2_ITERATIONS` | não | Custo do hash de senha (default 100k, rehash transparente no login). |
+| `CHECK_RETENTION_DAYS` | não | Retenção de checks (default 90). |
+| `MAX_MONITORS_PER_USER` | não | Quota por conta (default 50). |
+
+**Limites do free pra acompanhar**: 100k requests/dia e 100k writes/dia no D1 dominam o custo — com 50 monitores/conta a 5 min são ~14k checks/dia; o cron processa no máx. 40 checks/min somando todas as contas (intervalo de 60s sustenta ~40 monitores no total, 5 min sustenta ~200).
+
 ## Login social (Google/GitHub)
 
 Opcional: sem credenciais, os botões sociais respondem 503 (“não configurado”) e nada quebra.

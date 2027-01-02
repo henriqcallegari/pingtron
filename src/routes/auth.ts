@@ -372,6 +372,7 @@ export const deleteAccount: Handler = async (ctx) => {
   await db.prepare("DELETE FROM projects WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM project_members WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM oauth_accounts WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM totp_backup_codes WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM email_verifications WHERE user_id = ?").bind(user.id).run();
   await db.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(user.id).run();

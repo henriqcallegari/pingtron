@@ -222,8 +222,17 @@ export async function runDueChecks(env: Env, onlyUserId?: string): Promise<{ che
   }
 
   if (due.length > 0) await runBatch(env, due, now, maintenance);
-  await heartbeatSweep(env, now);
-  await retryDueDeliveries(env, nowMs(), alertBudgetForTick(due.length));
+  // Isolate phases: a failure in one must not skip the others.
+  try {
+    await heartbeatSweep(env, now);
+  } catch (err) {
+    console.error("heartbeat sweep falhou", err);
+  }
+  try {
+    await retryDueDeliveries(env, nowMs(), alertBudgetForTick(due.length));
+  } catch (err) {
+    console.error("retry de entregas falhou", err);
+  }
   return { checked: due.length };
 }
 

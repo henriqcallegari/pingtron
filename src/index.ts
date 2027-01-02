@@ -1,6 +1,6 @@
 import { HttpError, type Env } from "./env";
 import { authenticate } from "./auth";
-import { errorResponse, json, preflight, readJson, type Ctx, type Handler } from "./http";
+import { applyCors, errorResponse, json, preflight, readJson, type Ctx, type Handler } from "./http";
 import { recordHeartbeat, runCleanup, runDueChecks } from "./cron";
 import type { MonitorRow } from "./db";
 import * as authRoutes from "./routes/auth";
@@ -126,7 +126,7 @@ async function handleHeartbeat(env: Env, request: Request, token: string, ctx: E
 }
 
 async function dispatch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const pre = preflight(request);
+  const pre = preflight(request, env);
   if (pre) return pre;
 
   const url = new URL(request.url);
@@ -156,7 +156,7 @@ async function dispatch(request: Request, env: Env, ctx: ExecutionContext): Prom
     const body = request.method === "GET" ? {} : await readJson(request);
     const c: Ctx = { env, request, params, userId: null, body };
     if (route.auth) c.userId = await authenticate(c);
-    return route.handler(c);
+    return applyCors(request, env, await route.handler(c));
   }
 
   throw new HttpError(404, "Rota não encontrada", "not_found");
@@ -167,7 +167,7 @@ export default {
     try {
       return await dispatch(request, env, ctx);
     } catch (err) {
-      return errorResponse(err);
+      return applyCors(request, env, errorResponse(err));
     }
   },
 

@@ -41,8 +41,13 @@ export function errorResponse(err: unknown): Response {
   return json({ error: { code: "internal", message: "Erro interno do servidor" } }, 500);
 }
 
+export const MAX_BODY_BYTES = 100_000;
+
 export async function readJson(request: Request): Promise<unknown> {
   const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) {
+    throw new HttpError(413, `Corpo excede ${MAX_BODY_BYTES} caracteres`, "payload_too_large");
+  }
   if (!text.trim()) return {};
   try {
     return JSON.parse(text) as unknown;
@@ -103,8 +108,34 @@ export function queryInt(url: URL, key: string, fallback: number, min: number, m
   return Math.min(max, Math.max(min, n));
 }
 
-export function preflight(request: Request): Response | null {
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...corsHeaders, ...securityHeaders } });
+/**
+ * CORS: the SPA is same-origin; cross-origin browser access is only granted
+ * to origins listed in ALLOWED_ORIGINS (comma-separated). Non-browser
+ * clients (no Origin header) keep working with the default `*`.
+ */
+export function applyCors(request: Request, env: Env | undefined, res: Response): Response {
+  const origin = request.headers.get("Origin");
+  if (!origin) return res;
+  let allowed = false;
+  try {
+    allowed = new URL(origin).host === new URL(request.url).host;
+  } catch {
+    allowed = false;
+  }
+  if (!allowed && env?.ALLOWED_ORIGINS) {
+    allowed = env.ALLOWED_ORIGINS.split(",").map((o) => o.trim()).includes(origin);
+  }
+  const headers = new Headers(res.headers);
+  if (allowed) headers.set("Access-Control-Allow-Origin", origin);
+  else headers.delete("Access-Control-Allow-Origin");
+  headers.set("Vary", "Origin");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+export function preflight(request: Request, env?: Env): Response | null {
+  if (request.method === "OPTIONS") {
+    return applyCors(request, env, new Response(null, { status: 204, headers: { ...corsHeaders, ...securityHeaders } }));
+  }
   return null;
 }
 

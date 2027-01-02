@@ -91,6 +91,7 @@ export const deleteProject: Handler = async (ctx) => {
     await ctx.env.DB.prepare("DELETE FROM checks WHERE monitor_id = ?").bind(m.id).run();
     await ctx.env.DB.prepare("DELETE FROM incidents WHERE monitor_id = ?").bind(m.id).run();
     await ctx.env.DB.prepare("DELETE FROM alert_deliveries WHERE monitor_id = ?").bind(m.id).run();
+    await ctx.env.DB.prepare("DELETE FROM maintenance_windows WHERE monitor_id = ?").bind(m.id).run();
     await ctx.env.DB.prepare("DELETE FROM monitors WHERE id = ?").bind(m.id).run();
   }
   await ctx.env.DB.prepare("DELETE FROM project_members WHERE project_id = ?").bind(project.id).run();

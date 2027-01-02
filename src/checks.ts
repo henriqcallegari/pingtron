@@ -130,18 +130,48 @@ export async function checkHttp(monitor: MonitorRow, opts: RunOptions = {}): Pro
   const start = nowFn();
   const timeoutMs = Math.max(1, monitor.timeout_seconds) * 1000;
   try {
-    const method = (monitor.http_method || "GET").toUpperCase();
-    const response = await timedFetch(
-      fetchFn,
-      url,
-      {
-        method,
-        headers: { "User-Agent": "Pingtron/0.1 (+https://pingtron.dev)", ...parseHeadersJson(monitor.headers_json) },
-        body: method === "GET" || method === "HEAD" ? undefined : (monitor.body_text ?? undefined),
-        redirect: "follow",
-      },
-      timeoutMs,
-    );
+    let method = (monitor.http_method || "GET").toUpperCase();
+    let body: string | undefined = method === "GET" || method === "HEAD" ? undefined : (monitor.body_text ?? undefined);
+    const headers = { "User-Agent": "Pingtron/0.1 (+https://pingtron.dev)", ...parseHeadersJson(monitor.headers_json) };
+
+    // Manual redirect handling: every hop is re-validated (protocol + SSRF
+    // host guard) inside one shared timeout budget. Automatic "follow"
+    // would let a public URL bounce the checker into a private target.
+    let currentUrl = url;
+    let response: Response | undefined;
+    for (let hop = 0; hop <= 5; hop++) {
+      const remaining = timeoutMs - (nowFn() - start);
+      if (remaining <= 0) return fail(`Timeout após ${monitor.timeout_seconds}s`, Math.round(nowFn() - start));
+      response = await timedFetch(fetchFn, currentUrl, { method, headers, body, redirect: "manual" }, remaining);
+      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      const location = response.headers.get("location");
+      if (!location) break;
+      try {
+        await response.body?.cancel();
+      } catch {
+        /* noop */
+      }
+      if (hop === 5) return fail("Muitos redirects (máx. 5)", Math.round(nowFn() - start), response.status);
+      let next: URL;
+      try {
+        next = new URL(location, currentUrl);
+      } catch {
+        return fail("Redirect inválido", Math.round(nowFn() - start), response.status);
+      }
+      if (next.protocol !== "http:" && next.protocol !== "https:") {
+        return fail("Redirect para protocolo não suportado", Math.round(nowFn() - start), response.status);
+      }
+      if (!opts.allowPrivate && isPrivateHost(next.hostname)) {
+        return fail("Redirect bloqueado por segurança (SSRF)", Math.round(nowFn() - start), response.status);
+      }
+      if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === "POST")) {
+        method = "GET";
+        body = undefined;
+      }
+      currentUrl = next.toString();
+      response = undefined;
+    }
+    if (!response) return fail("Timeout após " + monitor.timeout_seconds + "s", Math.round(nowFn() - start));
     const ms = Math.round(nowFn() - start);
 
     const inRange = response.status >= monitor.expected_status_min && response.status <= monitor.expected_status_max;

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp, jsonInit, readJson, registerUser, runCron } from "./helpers/app";
 import { totpAt } from "../src/totp";
+import { checkHttp } from "../src/checks";
 
 describe("security hardening", () => {
   it("API responses carry security headers and no-store", async () => {
@@ -77,5 +78,47 @@ describe("security hardening", () => {
     expect(app.d1.query("SELECT id FROM password_resets WHERE id = 'r1'")).toHaveLength(0);
     expect(app.d1.query("SELECT key FROM auth_rate_limits WHERE key = 'k-old'")).toHaveLength(0);
     expect(app.d1.query("SELECT key FROM auth_rate_limits WHERE key = 'k-new'")).toHaveLength(1);
+  });
+
+  it("CORS: foreign origins get no ACAO; same-origin is reflected", async () => {
+    const app = createApp();
+    const evil = await app.fetch("/api/v1/health", { headers: { Origin: "https://evil.example" } });
+    expect(evil.headers.get("access-control-allow-origin")).toBeNull();
+    const same = await app.fetch("/api/v1/health", { headers: { Origin: "http://localhost" } });
+    expect(same.headers.get("access-control-allow-origin")).toBe("http://localhost");
+    const pre = await app.fetch("/api/v1/monitors", { method: "OPTIONS", headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "GET" } });
+    expect(pre.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("oversized JSON bodies are rejected with 413", async () => {
+    const app = createApp();
+    const res = await app.fetch(
+      "/api/v1/auth/login",
+      jsonInit("POST", { email: "a@b.com", password: "x".repeat(8), pad: "y".repeat(101_000) }),
+    );
+    expect(res.status).toBe(413);
+  });
+
+  it("HTTP redirects are re-validated: private targets blocked, public followed", async () => {
+    const monitor: any = {
+      id: "m1", user_id: "u1", name: "x", type: "http", target: "https://example.com/start",
+      timeout_seconds: 5, http_method: "GET", headers_json: "{}", body_text: null,
+      expected_status_min: 200, expected_status_max: 399, keyword: null,
+    };
+
+    const toPrivate = vi.fn(async () => new Response(null, { status: 302, headers: { Location: "http://169.254.169.254/latest/meta-data" } })) as unknown as typeof fetch;
+    const blocked = await checkHttp(monitor, { fetchFn: toPrivate });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("SSRF");
+
+    const seen: string[] = [];
+    const toPublic = vi.fn(async (url: any) => {
+      seen.push(String(url));
+      if (String(url).includes("/start")) return new Response(null, { status: 302, headers: { Location: "/final" } });
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+    const followed = await checkHttp(monitor, { fetchFn: toPublic });
+    expect(followed.ok).toBe(true);
+    expect(seen[1]).toBe("https://example.com/final");
   });
 });
