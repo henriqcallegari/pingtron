@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createApp, jsonInit, readJson, registerUser } from "./helpers/app";
-import { issueEmailVerification } from "../src/auth";
+import { issueEmailVerification, issuePasswordReset } from "../src/auth";
 
 describe("email verification", () => {
   it("register issues a pending token; verify consumes it and marks the user", async () => {
@@ -43,6 +43,24 @@ describe("email verification", () => {
       jsonInit("POST", { email: "gate@pingtron.test", password: "senha-teste-123" }),
     );
     expect(ok.status).toBe(200);
+  });
+
+  it("password reset marks the email verified (mailbox control proof)", async () => {
+    const app = createApp();
+    const { userId, auth } = await registerUser(app, "resetver@pingtron.test");
+    const before = await readJson(await app.fetch("/api/v1/me", { headers: auth }));
+    expect(before.email_verified).toBe(false);
+
+    const raw = await issuePasswordReset(app.env, userId);
+    const res = await app.fetch("/api/v1/auth/password-reset/confirm", jsonInit("POST", { token: raw, new_password: "nova-senha-123" }));
+    expect(res.status).toBe(200);
+
+    const login = await readJson(
+      await app.fetch("/api/v1/auth/login", jsonInit("POST", { email: "resetver@pingtron.test", password: "nova-senha-123" })),
+    );
+    expect(login.access_token).toBeTruthy();
+    const me = await readJson(await app.fetch("/api/v1/me", { headers: { Authorization: `Bearer ${login.access_token}` } }));
+    expect(me.email_verified).toBe(true);
   });
 
   it("resend is idempotent for already verified users", async () => {

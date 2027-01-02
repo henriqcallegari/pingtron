@@ -132,6 +132,9 @@ export const loginTotp: Handler = async (ctx) => {
     throw new HttpError(401, "Sessão de autenticação expirada. Faça login novamente.", "invalid_token");
   }
   const user = await loadUser(ctx.env, payload.sub);
+  if (Number(payload.tv ?? 0) !== Number(user.token_version ?? 0)) {
+    throw new HttpError(401, "Sessão de autenticação expirada. Faça login novamente.", "invalid_token");
+  }
   if (!user.totp_enabled_at || !(await checkSecondFactor(ctx.env, user, code))) {
     throw new HttpError(401, "Código inválido", "invalid_totp");
   }
@@ -305,8 +308,12 @@ export const resetPassword: Handler = async (ctx) => {
   const next = reqString(body, "new_password", 200);
   assertPassword(next);
   const userId = await consumePasswordReset(ctx.env, token);
-  await ctx.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
-    .bind(await hashPassword(next, ctx.env), userId)
+  // The reset link was sent to the account email — consuming it proves
+  // control of that mailbox, so also mark the email verified. (Otherwise
+  // enabling REQUIRE_EMAIL_VERIFICATION would lock unverified users out
+  // with no self-recovery path, since resend requires a session.)
+  await ctx.env.DB.prepare("UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?")
+    .bind(await hashPassword(next, ctx.env), nowMs(), userId)
     .run();
   await bumpTokenVersion(ctx.env, userId);
   await revokeAllRefreshTokens(ctx.env, userId);
