@@ -191,7 +191,7 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     reminder_minutes: optInt(body, "reminder_minutes", existing?.reminder_minutes ?? 0, 0, 10_080) ?? 0,
     tags: has("tags") ? normalizeTags(body.tags) : (existing?.tags ?? ""),
     alert_enabled: optBool(body, "alert_enabled", existing?.alert_enabled === 1) ? 1 : 0,
-    alert_email: webhook("alert_email", existing?.alert_email ?? null),
+    alert_email: webhook("alert_email", existing?.alert_email ?? null, false),
     slack_webhook_url: webhook("slack_webhook_url", existing?.slack_webhook_url ?? null),
     discord_webhook_url: webhook("discord_webhook_url", existing?.discord_webhook_url ?? null),
     telegram_chat_id: webhook("telegram_chat_id", existing?.telegram_chat_id ?? null),

@@ -9,6 +9,7 @@ export interface Env {
   MAX_MONITORS_PER_USER?: string;
   CRON_SECRET?: string;
   EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
   REQUIRE_EMAIL_VERIFICATION?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;

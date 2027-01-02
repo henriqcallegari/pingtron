@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import type { MonitorRow } from "./db";
 import { parseHeadersLenient } from "./headers";
+import { sendEmailMessage } from "./mail";
 
 export type AlertEvent = "down" | "recovered" | "slow" | "slow_recovered" | "reminder";
 export type AlertChannel = "slack" | "discord" | "telegram" | "webhook" | "email" | "pagerduty";
@@ -85,32 +86,16 @@ function parseHeaders(raw: string): Record<string, string> {
 }
 
 async function sendEmail(env: Env, monitor: MonitorRow, message: string): Promise<DeliveryResult> {
-  if (!env.EMAIL || !monitor.alert_email) return { ok: false, error: "email não configurado (binding send_email ausente)" };
+  if (!monitor.alert_email) return { ok: false, error: "email não configurado" };
+  if (!env.EMAIL && !env.RESEND_API_KEY) return { ok: false, error: "email não configurado (binding send_email/resend ausente)" };
   const recipients = monitor.alert_email.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
   if (recipients.length === 0) return { ok: false, error: "sem destinatários" };
-  try {
-    const mod = (await import(/* @vite-ignore */ "cloudflare:email")) as unknown as {
-      EmailMessage: new (from: string, to: string, raw: string) => unknown;
-    };
-    const from = env.EMAIL_FROM || "alerts@pingtron.dev";
-    for (const to of recipients) {
-      const raw = [
-        `From: Pingtron <${from}>`,
-        `To: ${to}`,
-        `Subject: [Pingtron] ${monitor.name} ${message.includes("está LENTO") ? "está lento" : message.startsWith("✅") ? "voltou ao normal" : "está fora do ar"}`,
-        "MIME-Version: 1.0",
-        "Content-Type: text/plain; charset=UTF-8",
-        "",
-        message,
-      ].join("\r\n");
-      await env.EMAIL.send(new mod.EmailMessage(from, to, raw));
-    }
-    return { ok: true, error: null };
-  } catch (err) {
-    // Email is best-effort: binding/domain may not be configured yet.
-    console.error("email alert skipped/failed (configure send_email binding)", err);
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  const subject = `[Pingtron] ${monitor.name} ${message.includes("está LENTO") ? "está lento" : message.startsWith("✅") ? "voltou ao normal" : "está fora do ar"}`;
+  for (const to of recipients) {
+    const ok = await sendEmailMessage(env, { to, subject, text: message });
+    if (!ok) return { ok: false, error: "falha no envio de email" };
   }
+  return { ok: true, error: null };
 }
 
 /** Payload gravado na fila (sem segredos: URLs/credenciais vêm do monitor atual no retry). */

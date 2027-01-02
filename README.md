@@ -76,7 +76,9 @@ npx wrangler secret put TELEGRAM_BOT_TOKEN
 npm run deploy                           # build + wrangler deploy
 ```
 
-E-mail: o binding `send_email` já está no `wrangler.toml`. Para os envios saírem de verdade, habilite o **Email Sending** numa zona da conta e ajuste a var `EMAIL_FROM` para um endereço de um domínio verificado (o padrão `alerts@pingtron.dev` é placeholder). Sem domínio verificado, os envios são pulados com log (reset/confirmação de senha e alertas de email degradam graciosamente; os demais canais funcionam).
+E-mail (transporte atual temporário — Resend): crie uma conta no [Resend](https://resend.com) e rode `npx wrangler secret put RESEND_API_KEY`. Com a chave presente, reset/confirmação e alertas de email saem via Resend; sem domínio verificado no Resend, o remetente é `onboarding@resend.dev`, que **só entrega para o email da própria conta Resend** (suficiente pra uso próprio/teste). Sem chave nem binding, os envios degradam pra log.
+
+> **TODO (próxima versão — troca de provedor):** quando houver domínio próprio, (1) verificar o domínio no Resend (ou habilitar o Email Sending da Cloudflare numa zona), (2) apontar `EMAIL_FROM` (var no `wrangler.toml`) pra um endereço desse domínio, (3) remover o fallback `onboarding@resend.dev` de `src/mail.ts` (marcado com `TODO(futuro — troca de provedor)`). O binding `send_email` já está no `wrangler.toml` como alternativa.
 
 ## Operação (produção)
 
@@ -99,7 +101,8 @@ Restore: crie um banco D1 novo, aplique-o como `pingtron` no `wrangler.toml` (ou
 | `JWT_SECRET` | sim | Assinatura de JWT + derivação da chave do TOTP. Sem ele a API falha fechada. |
 | `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET` | não | Login social; sem eles os endpoints respondem 503. |
 | `TELEGRAM_BOT_TOKEN` | não | Canal Telegram (secret). |
-| `EMAIL_FROM` | não | Remetente (exige domínio com Email Sending verificado). |
+| `EMAIL_FROM` | não | Remetente (domínio verificado no provedor). Com Resend e remetente placeholder, usa `onboarding@resend.dev` (só entrega pro dono da conta Resend). |
+| `RESEND_API_KEY` | não | Chave do Resend (secret) — transporte de email atual, temporário até haver domínio próprio. |
 | `REQUIRE_EMAIL_VERIFICATION` | não | `"1"` bloqueia login de contas não verificadas. |
 | `ALLOWED_ORIGINS` | não | Origens extras liberadas no CORS (mesma origem sempre liberada). |
 | `PASSWORD_PBKDF2_ITERATIONS` | não | Custo do hash de senha (default 100k, rehash transparente no login). |
