@@ -225,6 +225,7 @@ export const me: Handler = async (ctx) => {
     email_verified: !!user.email_verified_at,
     email_verified_at: user.email_verified_at ? new Date(user.email_verified_at).toISOString() : null,
     two_factor_enabled: !!user.totp_enabled_at,
+    has_password: user.password_hash.startsWith("pbkdf2$"),
   });
 };
 

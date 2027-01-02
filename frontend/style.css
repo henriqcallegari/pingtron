@@ -924,6 +924,7 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 }
 .bulk-bar[hidden] { display: none; }
 .members-block { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.7rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.oauth-row { display: flex; flex-direction: column; gap: 0.5rem; }
 .member-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.82rem; }
 .tile-meta {
   display: flex;

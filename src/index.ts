@@ -10,6 +10,7 @@ import * as publicRoutes from "./routes/public";
 import * as maintenanceRoutes from "./routes/maintenance";
 import * as reportRoutes from "./routes/reports";
 import * as memberRoutes from "./routes/members";
+import * as oauthRoutes from "./routes/oauth";
 
 interface Route {
   method: string;
@@ -46,6 +47,11 @@ on("POST", "/api/v1/auth/password-reset/request", authRoutes.requestPasswordRese
 on("POST", "/api/v1/auth/password-reset/confirm", authRoutes.resetPassword);
 on("POST", "/api/v1/auth/verify-email", authRoutes.verifyEmail);
 on("POST", "/api/v1/auth/login/totp", authRoutes.loginTotp);
+on("GET", "/api/v1/auth/oauth/:provider/start", oauthRoutes.oauthStart);
+on("GET", "/api/v1/auth/oauth/:provider/callback", oauthRoutes.oauthCallback);
+on("GET", "/api/v1/me/oauth", oauthRoutes.listOAuthAccounts, true);
+on("DELETE", "/api/v1/me/oauth/:provider", oauthRoutes.unlinkOAuth, true);
+on("POST", "/api/v1/me/set-password", oauthRoutes.setPassword, true);
 on("POST", "/api/v1/me/2fa/setup", authRoutes.setupTotp, true);
 on("POST", "/api/v1/me/2fa/enable", authRoutes.enableTotp, true);
 on("POST", "/api/v1/me/2fa/disable", authRoutes.disableTotp, true);

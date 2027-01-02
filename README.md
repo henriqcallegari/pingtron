@@ -78,6 +78,16 @@ npm run deploy                           # build + wrangler deploy
 
 E-mail: o binding `send_email` já está no `wrangler.toml`. Para os envios saírem de verdade, habilite o **Email Sending** numa zona da conta e ajuste a var `EMAIL_FROM` para um endereço de um domínio verificado (o padrão `alerts@pingtron.dev` é placeholder). Sem domínio verificado, os envios são pulados com log (reset/confirmação de senha e alertas de email degradam graciosamente; os demais canais funcionam).
 
+## Login social (Google/GitHub)
+
+Opcional: sem credenciais, os botões sociais respondem 503 (“não configurado”) e nada quebra.
+
+- **Google**: Google Cloud Console → APIs e serviços → Credenciais → ID do cliente OAuth (tipo “Aplicativo da Web”). Redirect URI autorizada: `https://SEU-WORKER/api/v1/auth/oauth/google/callback` (mais a versão `http://localhost:8787/...` pra dev local).
+- **GitHub**: Settings → Developer settings → OAuth Apps → New OAuth App. Authorization callback URL: `https://SEU-WORKER/api/v1/auth/oauth/github/callback` (+ localhost pra dev).
+- Configurar: `npx wrangler secret put GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (e as mesmas chaves no `.dev.vars` local).
+
+Fluxo: state assinado (JWT, 10 min) → code exchange → perfil; email verificado do provedor vincula à conta existente com o mesmo email ou cria conta nova. Vínculo/desvinculo e definir senha (contas só-sociais) em Configurações → Contas vinculadas.
+
 ## API (resumo)
 
 Base `/api/v1`. Auth: `Authorization: Bearer <jwt>` **ou** `Authorization: Bearer ptk_…` (API key).

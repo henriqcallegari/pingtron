@@ -520,6 +520,7 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
   ]);
   const projects = await api("/projects").catch(() => []);
   const monitors = await api("/monitors").catch(() => []);
+  const oauthAccounts = await api("/me/oauth").catch(() => []);
 
   const content = `
     <div class="page-head"><div><h1>Configurações</h1><p class="muted">Conta, API key e manutenção agendada.</p></div></div>
@@ -550,6 +551,16 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
              <div id="totp-setup-box" class="api-key-box" hidden style="margin-top:.8rem"></div>`}
       </div>
       <div id="new-key-box" hidden class="api-key-box"></div>
+      <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
+        <p><strong>Contas vinculadas</strong></p>
+        ${["google", "github"].map((prov) => {
+          const linked = oauthAccounts.find((a: any) => a.provider === prov);
+          return linked
+            ? `<span class="member-row"><span class="mono">${prov}</span><span class="mono muted">${esc(linked.email ?? "")}</span><button class="btn btn-ghost btn-sm" data-unlink="${prov}" type="button">Desvincular</button></span>`
+            : `<span class="member-row"><span class="mono">${prov}</span><a class="btn btn-ghost btn-sm" href="/api/v1/auth/oauth/${prov}/start">Vincular</a></span>`;
+        }).join("")}
+        ${me.has_password === false ? `<form id="set-password-form" class="form" style="margin-top:.8rem"><label>Nova senha (conta social sem senha)<input type="password" name="new_password" required minlength="8" autocomplete="new-password" /></label><button class="btn btn-primary btn-sm" type="submit">Definir senha</button></form>` : ""}
+      </div>
       <p class="muted small">Use a API key para integrar o Pingtron aos seus sistemas (mesmos endpoints, sem JWT).</p>
     </section>
 
@@ -611,6 +622,30 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
       toast("Email de confirmação reenviado. Confira a caixa de entrada (e o spam).");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao reenviar confirmação", "err");
+    }
+  });
+  root.querySelectorAll<HTMLElement>("[data-unlink]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(`Desvincular ${btn.dataset.unlink} desta conta?`)) return;
+      try {
+        await api(`/me/oauth/${encodeURIComponent(btn.dataset.unlink!)}`, "DELETE");
+        toast("Conta desvinculada");
+        await renderSettings(root, await api("/me"));
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "Erro ao desvincular", "err");
+      }
+    });
+  });
+  root.querySelector<HTMLFormElement>("#set-password-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const newPassword = (form.elements.namedItem("new_password") as HTMLInputElement).value;
+    try {
+      await api("/me/set-password", "POST", { new_password: newPassword });
+      toast("Senha definida");
+      await renderSettings(root, await api("/me"));
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao definir senha", "err");
     }
   });
   root.querySelector("#totp-setup-btn")?.addEventListener("click", async () => {

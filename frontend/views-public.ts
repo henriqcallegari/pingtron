@@ -124,6 +124,11 @@ export function renderLogin(root: HTMLElement): void {
        <label>Email<input type="email" name="email" required autocomplete="email" placeholder="voce@empresa.com" /></label>
        <label>Senha<input type="password" name="password" required autocomplete="current-password" placeholder="••••••••" /></label>
        <button class="btn btn-primary btn-block" type="submit">Entrar</button>
+       <p class="muted center small">ou</p>
+       <div class="oauth-row">
+         <a class="btn btn-block" href="/api/v1/auth/oauth/google/start">Continuar com Google</a>
+         <a class="btn btn-block" href="/api/v1/auth/oauth/github/start">Continuar com GitHub</a>
+       </div>
        <p class="muted center">Esqueceu a senha? <a href="/forgot-password">Redefinir</a></p>
        <p class="muted center">Ainda não tem conta? <a href="/register">Criar grátis</a></p>
      </form>`,
@@ -184,6 +189,11 @@ export function renderRegister(root: HTMLElement): void {
        <label>Email<input type="email" name="email" required autocomplete="email" placeholder="voce@empresa.com" /></label>
        <label>Senha (mín. 8 caracteres)<input type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="••••••••" /></label>
        <button class="btn btn-primary btn-block" type="submit">Criar conta</button>
+       <p class="muted center small">ou</p>
+       <div class="oauth-row">
+         <a class="btn btn-block" href="/api/v1/auth/oauth/google/start">Criar conta com Google</a>
+         <a class="btn btn-block" href="/api/v1/auth/oauth/github/start">Criar conta com GitHub</a>
+       </div>
        <p class="muted center">Já tem conta? <a href="/login">Entrar</a></p>
        <div id="api-key-box" hidden class="api-key-box"></div>
      </form>`,

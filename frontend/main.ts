@@ -1,5 +1,5 @@
 import "./style.css";
-import { ensureSession, isLoggedIn } from "./api";
+import { ensureSession, isLoggedIn, setAccessToken } from "./api";
 import { renderForgotPassword, renderLanding, renderLogin, renderPublicStatus, renderRegister, renderResetPassword, renderVerifyEmail, toast } from "./views-public";
 import { renderApp } from "./views-app";
 
@@ -7,6 +7,20 @@ const root = document.getElementById("app")!;
 
 async function route(): Promise<void> {
   const path = window.location.pathname;
+
+  // OAuth callback landing: access token arrives in the URL fragment.
+  if (path === "/auth/success") {
+    const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    if (token) {
+      setAccessToken(token);
+      window.history.replaceState({}, "", "/app");
+      await renderApp(root, "/app");
+    } else {
+      window.history.replaceState({}, "", "/login");
+      renderLogin(root);
+    }
+    return;
+  }
 
   // Intercept SPA links (plain <a href="/...">) without full reloads.
   const statusMatch = /^\/status\/([^/]+?)(\/tv)?$/.exec(path);
@@ -56,6 +70,7 @@ document.addEventListener("click", (ev) => {
   if (!anchor) return;
   const href = anchor.getAttribute("href");
   if (!href || !href.startsWith("/") || href.startsWith("//")) return;
+  if (href.startsWith("/api/")) return; // full navigation (OAuth start, downloads)
   if (anchor.target === "_blank" || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
   ev.preventDefault();
   if (window.location.pathname !== href) window.history.pushState({}, "", href);
