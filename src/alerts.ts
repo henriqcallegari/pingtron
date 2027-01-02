@@ -254,14 +254,17 @@ export async function sendDelivery(
 }
 
 /** Grava a entrega, tenta enviar na hora e agenda retry em caso de falha.
- *  Retorna quantas entregas foram enfileiradas. Nunca lança. */
+ *  Retorna quantas entregas foram enfileiradas. Nunca lança.
+ *  `attemptImmediate=false` (usado pelo cron): só enfileira — o envio drena
+ *  em retryDueDeliveries ainda no mesmo tick, dentro do orçamento de
+ *  subrequests da invocação (teto de 50 no plano free). */
 export async function queueAndSend(
   env: Env,
   monitor: MonitorRow,
   event: AlertEvent,
   atMs: number,
   downtimeSeconds?: number,
-  deps: SendDeps = {},
+  deps: SendDeps & { attemptImmediate?: boolean } = {},
 ): Promise<number> {
   if (monitor.alert_enabled !== 1) return 0;
   const message = buildMessage(monitor, event, atMs, downtimeSeconds);
@@ -278,7 +281,7 @@ export async function queueAndSend(
       .run();
     const id = Number(ins.meta?.last_row_id ?? 0);
     enqueued++;
-    if (!id) continue;
+    if (!id || deps.attemptImmediate === false) continue;
     const result = await sendDelivery(env, { id, monitor_id: monitor.id, channel: item.channel, payload_json: payloadJson, attempt_count: 0 }, deps);
     const attempts = 1;
     if (result.ok) {
@@ -299,15 +302,23 @@ export async function queueAndSend(
   return enqueued;
 }
 
-/** Envia um alerta (compatibilidade): enfileira + tenta na hora. Nunca lança. */
+/** Envia um alerta: enfileira (+ tenta na hora, salvo opt-out do cron). Nunca lança. */
 export async function notify(
   env: Env,
   monitor: MonitorRow,
   event: AlertEvent,
   atMs: number,
   downtimeSeconds?: number,
+  deps: SendDeps & { attemptImmediate?: boolean } = {},
 ): Promise<void> {
-  await queueAndSend(env, monitor, event, atMs, downtimeSeconds);
+  await queueAndSend(env, monitor, event, atMs, downtimeSeconds, deps);
+}
+
+/** Orçamento de subrequests por invocação do cron (teto do free: 50).
+ *  Checks consomem 1 fetch cada; a folga vira tentativas de entrega. */
+export const CRON_SUBREQUEST_BUDGET = 45;
+export function alertBudgetForTick(checked: number): number {
+  return Math.max(0, CRON_SUBREQUEST_BUDGET - checked);
 }
 
 /** Retenta entregas pendentes vencidas (chamado pelo cron de 1 min).

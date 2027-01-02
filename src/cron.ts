@@ -1,7 +1,7 @@
 import { CHECK_CONCURRENCY, CHECKS_PER_RUN_CAP, type Env } from "./env";
 import { nowMs, type MonitorRow } from "./db";
 import { runCheck, type CheckResult } from "./checks";
-import { notify, retryDueDeliveries } from "./alerts";
+import { alertBudgetForTick, notify, retryDueDeliveries } from "./alerts";
 import { sendWeeklyReports } from "./routes/reports";
 
 interface MonitorState extends MonitorRow {}
@@ -133,7 +133,10 @@ export async function processResult(
       last_response_time_ms: result.responseTimeMs,
       last_error: result.ok ? null : result.error,
     };
-    await notify(env, updated, alertEvent, now, downtimeSeconds);
+    // Queue-only: immediate sending here would blow the per-invocation
+    // subrequest budget in mass outages; retryDueDeliveries drains the
+    // queue right after the batch, within budget (see alerts.ts).
+    await notify(env, updated, alertEvent, now, downtimeSeconds, { attemptImmediate: false });
   }
 }
 
@@ -220,7 +223,7 @@ export async function runDueChecks(env: Env, onlyUserId?: string): Promise<{ che
 
   if (due.length > 0) await runBatch(env, due, now, maintenance);
   await heartbeatSweep(env, now);
-  await retryDueDeliveries(env, nowMs());
+  await retryDueDeliveries(env, nowMs(), alertBudgetForTick(due.length));
   return { checked: due.length };
 }
 
