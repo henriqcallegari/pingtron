@@ -252,6 +252,38 @@ export async function decryptTotpSecret(env: Env, stored: string): Promise<strin
   return dec.decode(pt);
 }
 
+// ---------- email change (token sent to the NEW address, 24h TTL) ----------
+export const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export async function issueEmailChange(env: Env, userId: string, newEmail: string): Promise<string> {
+  const raw = b64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const now = nowMs();
+  await env.DB.prepare(
+    `INSERT INTO email_changes (user_id, new_email, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET new_email = excluded.new_email, token_hash = excluded.token_hash,
+       expires_at = excluded.expires_at, created_at = excluded.created_at`,
+  )
+    .bind(userId, newEmail, await sha256Hex(raw), now + EMAIL_CHANGE_TTL_MS, now)
+    .run();
+  return raw;
+}
+
+/** Consumes a change token and returns {userId, newEmail}; throws if invalid/expired.
+ *  Does NOT apply the change — the caller checks uniqueness first. */
+export async function consumeEmailChange(env: Env, rawToken: string): Promise<{ userId: string; newEmail: string }> {
+  const hash = await sha256Hex(rawToken);
+  const row = await env.DB.prepare("SELECT user_id, new_email, expires_at FROM email_changes WHERE token_hash = ?")
+    .bind(hash)
+    .first<{ user_id: string; new_email: string; expires_at: number }>();
+  if (!row) throw new HttpError(401, "Token de troca de email inválido", "invalid_token");
+  if (row.expires_at < nowMs()) {
+    await env.DB.prepare("DELETE FROM email_changes WHERE user_id = ?").bind(row.user_id).run();
+    throw new HttpError(401, "Token de troca de email expirado. Peça um novo em Configurações.", "invalid_token");
+  }
+  await env.DB.prepare("DELETE FROM email_changes WHERE user_id = ?").bind(row.user_id).run();
+  return { userId: row.user_id, newEmail: row.new_email };
+}
+
 /** Invalida access tokens já emitidos (incrementa token_version). */
 export async function bumpTokenVersion(env: Env, userId: string): Promise<number> {
   const row = await env.DB.prepare("SELECT token_version FROM users WHERE id = ?")

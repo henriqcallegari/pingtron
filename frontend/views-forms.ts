@@ -552,6 +552,17 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
       </div>
       <div id="new-key-box" hidden class="api-key-box"></div>
       <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
+        <p><strong>Seus dados</strong> <span class="muted small">(direitos LGPD — <a href="/privacidade">política de privacidade</a>)</span></p>
+        <div class="copy-row">
+          <button class="btn btn-ghost btn-sm" id="export-data-btn" type="button">Exportar meus dados (JSON)</button>
+        </div>
+        <form id="change-email-form" class="form" style="max-width:420px">
+          <label>Trocar email da conta<input type="email" name="new_email" required autocomplete="email" placeholder="novo@empresa.com" /></label>
+          <button class="btn btn-ghost btn-sm" type="submit">Enviar confirmação ao novo email</button>
+          <p class="muted small">A troca só acontece depois que o novo endereço confirmar pelo link enviado.</p>
+        </form>
+      </div>
+      <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
         <p><strong>Contas vinculadas</strong></p>
         ${["google", "github"].map((prov) => {
           const linked = oauthAccounts.find((a: any) => a.provider === prov);
@@ -622,6 +633,26 @@ export async function renderSettings(root: HTMLElement, me: any): Promise<void> 
       toast("Email de confirmação reenviado. Confira a caixa de entrada (e o spam).");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Erro ao reenviar confirmação", "err");
+    }
+  });
+  root.querySelector("#export-data-btn")?.addEventListener("click", async () => {
+    try {
+      await downloadCsv("/me/export", "pingtron-meus-dados.json");
+      toast("Exportação baixada");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao exportar dados", "err");
+    }
+  });
+  root.querySelector<HTMLFormElement>("#change-email-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const newEmail = (form.elements.namedItem("new_email") as HTMLInputElement).value.trim();
+    try {
+      await api("/me/change-email", "POST", { new_email: newEmail });
+      toast("Confirmação enviada ao novo email. A troca vale após clicar no link de lá.");
+      form.reset();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Erro ao pedir troca de email", "err");
     }
   });
   root.querySelectorAll<HTMLElement>("[data-unlink]").forEach((btn) => {

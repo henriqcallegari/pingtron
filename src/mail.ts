@@ -38,7 +38,7 @@ export async function sendEmailMessage(env: Env, mail: OutboundEmail): Promise<b
         }),
       });
       if (!res.ok) {
-        console.error(`resend HTTP ${res.status} para ${mail.to}`);
+        console.error(`resend HTTP ${res.status} (destinatário omitido do log)`);
         return false;
       }
       return true;
@@ -49,7 +49,7 @@ export async function sendEmailMessage(env: Env, mail: OutboundEmail): Promise<b
   }
 
   if (!env.EMAIL) {
-    console.log(`email pulado (binding send_email ausente) para ${mail.to}: ${mail.subject}`);
+    console.log("email pulado (binding send_email ausente; destinatário omitido do log)");
     return false;
   }
   try {

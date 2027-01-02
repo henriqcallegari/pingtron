@@ -99,7 +99,7 @@ export function renderLanding(root: HTMLElement): void {
           <div><strong>—</strong> Ping ICMP e SSL expiry: limitação da plataforma (ver docs)</div>
         </div>
       </section>
-      <footer class="footer muted">Pingtron — monitoramento de uptime. Status pages, alertas em tempo real e checks a partir de 1 minuto.</footer>
+      <footer class="footer muted">Pingtron — monitoramento de uptime. Status pages, alertas em tempo real e checks a partir de 1 minuto. · <a href="/privacidade">Privacidade</a></footer>
     </main>`;
 }
 
@@ -131,6 +131,7 @@ export function renderLogin(root: HTMLElement): void {
        </div>
        <p class="muted center">Esqueceu a senha? <a href="/forgot-password">Redefinir</a></p>
        <p class="muted center">Ainda não tem conta? <a href="/register">Criar grátis</a></p>
+       <p class="muted center small"><a href="/privacidade">Política de privacidade</a></p>
      </form>`,
   );
   root.querySelector<HTMLFormElement>("#login-form")?.addEventListener("submit", async (ev) => {
@@ -282,6 +283,100 @@ export function renderResetPassword(root: HTMLElement): void {
       errBox.textContent = err instanceof Error ? err.message : "Erro ao redefinir a senha";
     }
   });
+}
+
+// TODO(futuro): trocar pelo canal real do encarregado quando houver domínio
+// próprio (hoje é placeholder exibido na política de privacidade).
+export const PRIVACY_CONTACT = "privacidade@pingtron.dev";
+
+export function renderPrivacy(root: HTMLElement): void {
+  root.innerHTML = `
+    <header class="topbar">${logo()}<nav class="topbar-actions"><a class="btn btn-ghost" href="/">Início</a></nav></header>
+    <main class="landing narrow privacy-doc">
+      <h1 class="status-title">Política de Privacidade</h1>
+      <p class="muted">Última atualização: 2 de janeiro de 2027. O Pingtron é um serviço de monitoramento de uptime operado como projeto pessoal, sem fins comerciais neste momento.</p>
+
+      <section class="card">
+        <h2>Dados que coletamos</h2>
+        <ul>
+          <li><strong>Conta:</strong> seu email, hash da senha (nunca a senha em texto), e — se você ativar — o segredo do 2FA criptografado e códigos de backup hashed. No login social (Google/GitHub), o identificador da conta no provedor e o email verificado por ele.</li>
+          <li><strong>Configuração:</strong> projetos, monitores (nomes, alvos, intervalos) e as URLs/chaves de integração de alerta que você cadastra (tratadas como segredo: nunca exibidas de volta pela API).</li>
+          <li><strong>Uso do serviço:</strong> resultados dos checks (status, tempo de resposta, erros) e incidentes — é o histórico que o produto exibe. Checks são apagados após 90 dias.</li>
+          <li><strong>Segurança:</strong> tentativas de login são contadas por IP com hash (janela de 1 minuto) para limitar abusos; logs técnicos da infraestrutura (Cloudflare) podem conter seu IP e horários de acesso.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Finalidades e bases legais</h2>
+        <ul>
+          <li>Operar o monitoramento e entregar alertas/status pages que você configurou — <strong>execução de contrato</strong> (art. 7º, V, LGPD).</li>
+          <li>Autenticação, prevenção de abuso e segurança da plataforma — <strong>legítimo interesse</strong> (art. 7º, IX).</li>
+          <li>Emails transacionais (confirmação, reset de senha, relatório semanal) — parte da execução do serviço.</li>
+        </ul>
+        <p>Não vendemos dados pessoais nem usamos cookies de rastreamento/publicidade. O único cookie é o de sessão (refresh token, HttpOnly), estritamente necessário.</p>
+      </section>
+
+      <section class="card">
+        <h2>Compartilhamento e transferências internacionais</h2>
+        <ul>
+          <li><strong>Cloudflare</strong> (hospedagem, banco D1, logs e — quando configurado — envio de email): processa os dados em sua infraestrutura global, predominantemente fora do Brasil.</li>
+          <li><strong>Resend</strong> (transporte temporário de emails): recebe destinatário, assunto e conteúdo dos emails transacionais/alertas.</li>
+          <li><strong>Google/GitHub</strong>: apenas se você escolher entrar com essas contas — recebem o fluxo de autorização OAuth do respectivo provedor.</li>
+          <li><strong>Destinatários dos seus alertas</strong>: as URLs/Slack/Discord/Telegram/PagerDuty que você mesmo configurou nos monitores.</li>
+        </ul>
+        <p>Esses fornecedores tratam dados como operadores, sob suas próprias políticas e cláusulas contratuais padrão para transferência internacional.</p>
+      </section>
+
+      <section class="card">
+        <h2>Retenção</h2>
+        <ul>
+          <li>Checks: 90 dias. Incidentes e entregas de alerta acompanham a mesma janela de limpeza.</li>
+          <li>Tokens (sessão, reset, confirmação) e contadores de rate-limit: expiram e são apagados automaticamente.</li>
+          <li>Conta e suas configurações: mantidos enquanto a conta existir; exclua a conta em Configurações para apagar tudo.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Seus direitos (art. 18)</h2>
+        <ul>
+          <li><strong>Acesso e portabilidade:</strong> em Configurações → “Exportar meus dados” baixa um JSON com sua conta, projetos, monitores, incidentes e janelas.</li>
+          <li><strong>Correção:</strong> troque o email da conta em Configurações (confirmação enviada ao novo endereço).</li>
+          <li><strong>Eliminação:</strong> “Excluir conta” em Configurações apaga sua conta e todos os dados vinculados, sem irreversibilidade mitigada — é definitivo.</li>
+          <li><strong>Informação</strong> sobre compartilhamento: esta página.</li>
+        </ul>
+        <p>Para qualquer pedido sobre seus dados, fale com o encarregado em <strong>${esc(PRIVACY_CONTACT)}</strong>. Respondemos dentro dos prazos da LGPD e você pode peticionar à ANPD a qualquer momento.</p>
+      </section>
+
+      <section class="card">
+        <h2>Segurança</h2>
+        <p>Senhas com PBKDF2-SHA256, tokens opacos com hash em repouso, sessão rotativa com detecção de reuso, 2FA TOTP opcional, rate-limit persistido, headers de segurança/CSP, senhas e tokens nunca registrados em log. Nenhum sistema é invulnerável: se houver incidente relevante, comunicaremos titulares e ANPD conforme o art. 48.</p>
+      </section>
+
+      <footer class="footer muted">Pingtron · <a href="/">Voltar ao início</a></footer>
+    </main>`;
+}
+
+export function renderVerifyEmailChange(root: HTMLElement): void {
+  const token = new URLSearchParams(window.location.search).get("token") ?? "";
+  root.innerHTML = authShell(
+    "Troca de email",
+    token ? "Confirmando a troca…" : "Link inválido.",
+    `<div class="api-key-box" id="verify-ok" hidden></div>
+     <p class="muted center" id="verify-msg">${token ? "" : "Sem token na URL. Faça login e peça a troca em Configurações."}</p>
+     <p class="center"><a class="btn btn-primary" href="/login">Ir para o login</a></p>`,
+  );
+  if (!token) return;
+  void api("/auth/email-change/confirm", "POST", { token }, { auth: false })
+    .then(() => {
+      const ok = root.querySelector<HTMLElement>("#verify-ok");
+      const msg = root.querySelector<HTMLElement>("#verify-msg");
+      if (ok) { ok.hidden = false; ok.textContent = "Email trocado com sucesso! Use o novo endereço nos próximos logins."; }
+      if (msg) msg.textContent = "";
+    })
+    .catch((err) => {
+      const msg = root.querySelector<HTMLElement>("#verify-msg");
+      if (msg) msg.textContent = err instanceof Error ? err.message : "Não foi possível confirmar a troca.";
+    });
 }
 
 export function renderVerifyEmail(root: HTMLElement): void {

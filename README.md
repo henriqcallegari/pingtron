@@ -92,6 +92,8 @@ Restore: crie um banco D1 novo, aplique-o como `pingtron` no `wrangler.toml` (ou
 
 **Rollback de deploy**: `npx wrangler rollback` volta à versão anterior do Worker (código; o schema D1 não volta — migrations são forward-only, por isso toda migration 0006+ é aditiva/nullable ou rebuild com cópia de dados).
 
+**Incidente de segurança/dados (LGPD art. 48)**: (1) contenha — rotacione o `JWT_SECRET` (`wrangler secret put JWT_SECRET` invalida sessões) e revogue a API key afetada; (2) preserve evidências — exporte logs com `npx wrangler tail` para arquivo e tire um backup do D1 antes de corrigir; (3) avalie o escopo (quais contas/dados, quando, vetor provável); (4) comunique a ANPD e os titulares afetados **sem demora injustificada** (prazo regulamentar: 3 dias úteis) pelo canal de privacidade; (5) registre a linha do tempo e as ações neste README (data, escopo, correção). Página pública: `/privacidade`.
+
 **Health/observabilidade**: `GET /api/v1/health`; logs em tempo real com `npx wrangler tail` (observability ligado no `wrangler.toml`); erros do cron aparecem como invocações `scheduled` com erro.
 
 **Variáveis/secrets** (`wrangler secret put NAME` para secrets; `[vars]` no `wrangler.toml` para o resto):

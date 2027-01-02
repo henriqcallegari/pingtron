@@ -1,5 +1,6 @@
 import { HttpError, jwtSecret, maxMonitors, type Env } from "../env";
-import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumeEmailVerification, consumePasswordReset, decryptTotpSecret, encryptTotpSecret, generateApiKey, hashPassword, issueEmailVerification, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, sha256Hex, signJwt, verifyJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumeEmailChange, consumeEmailVerification, consumePasswordReset, decryptTotpSecret, encryptTotpSecret, generateApiKey, hashPassword, issueEmailChange, issueEmailVerification, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, sha256Hex, signJwt, verifyJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
+import { incidentOut, iso, monitorOut, projectOut, type MonitorRow, type ProjectRow } from "../db";
 import { generateBackupCodes, generateTotpSecret, matchTotpCounter, normalizeBackupCode, otpauthUri } from "../totp";
 import { newId, nowMs } from "../db";
 import { json, obj, optString, reqString, type Ctx, type Handler } from "../http";
@@ -395,6 +396,148 @@ export const resendVerification: Handler = async (ctx) => {
   if (user.email_verified_at) return json({ ok: true, email_verified: true });
   await sendVerificationEmail(ctx, user.id, user.email).catch((err) => console.error("reenvio de confirmação falhou", err));
   return json({ ok: true, email_verified: false });
+};
+
+/** Starts an email change: confirmation token goes to the NEW address. */
+export const requestEmailChange: Handler = async (ctx) => {
+  await rateLimitAuth(ctx);
+  const body = obj(ctx.body);
+  const newEmail = reqString(body, "new_email", 254).toLowerCase();
+  if (!EMAIL_RE.test(newEmail)) throw new HttpError(400, "Email inválido", "validation");
+  const user = await loadUser(ctx.env, ctx.userId!);
+  if (newEmail === user.email) throw new HttpError(400, "O novo email é o mesmo atual", "validation");
+  const taken = await ctx.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(newEmail).first<{ id: string }>();
+  if (taken) throw new HttpError(409, "Este email já está em uso por outra conta", "conflict");
+
+  const raw = await issueEmailChange(ctx.env, user.id, newEmail);
+  const origin = new URL(ctx.request.url).origin;
+  await sendTransactionalEmail(
+    ctx.env,
+    newEmail,
+    "[Pingtron] Confirme a troca de email",
+    [
+      "Você (ou alguém com acesso à conta) pediu para trocar o email da conta Pingtron para este endereço.",
+      "",
+      `${origin}/verify-email-change?token=${raw}`,
+      "",
+      "O link expira em 24 horas. Se não foi você, ignore este email — nada será alterado.",
+    ].join("\n"),
+  ).catch((err) => console.error("email de troca falhou", err));
+  // Security notice to the CURRENT address.
+  await sendTransactionalEmail(
+    ctx.env,
+    user.email,
+    "[Pingtron] Pedido de troca de email",
+    "Foi solicitada a troca do email da sua conta Pingtron. Se não foi você, ignore o email de confirmação enviado ao novo endereço e considere trocar sua senha.",
+  ).catch(() => undefined);
+  return json({ ok: true, pending_email: newEmail });
+};
+
+/** Confirms an email change (token was sent to the new address). */
+export const confirmEmailChange: Handler = async (ctx) => {
+  await rateLimitAuth(ctx);
+  const token = reqString(obj(ctx.body), "token", 500);
+  const { userId, newEmail } = await consumeEmailChange(ctx.env, token);
+  const taken = await ctx.env.DB.prepare("SELECT id FROM users WHERE email = ? AND id != ?").bind(newEmail, userId).first<{ id: string }>();
+  if (taken) throw new HttpError(409, "Este email já está em uso por outra conta", "conflict");
+  await ctx.env.DB.prepare("UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?").bind(newEmail, nowMs(), userId).run();
+  return json({ ok: true, email: newEmail });
+};
+
+/** LGPD portability/access export: the caller's own data as structured JSON.
+ *  Secrets/hashes are never included. Raw checks are opt-in (?include_checks=1, cap 5k rows). */
+export const exportMyData: Handler = async (ctx) => {
+  const user = await loadUser(ctx.env, ctx.userId!);
+  const url = new URL(ctx.request.url);
+  const includeChecks = url.searchParams.get("include_checks") === "1";
+
+  const oauth = await ctx.env.DB.prepare("SELECT provider, email, created_at FROM oauth_accounts WHERE user_id = ? ORDER BY created_at ASC")
+    .bind(user.id)
+    .all<{ provider: string; email: string | null; created_at: number }>();
+
+  const projectsRes = await ctx.env.DB.prepare(
+    `SELECT p.*, CASE WHEN p.user_id = ? THEN 'owner' ELSE pm.role END AS access_role
+       FROM projects p LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
+      WHERE p.user_id = ? OR pm.user_id IS NOT NULL ORDER BY p.created_at ASC`,
+  )
+    .bind(user.id, user.id, user.id)
+    .all<ProjectRow>();
+  const projects = [];
+  for (const p of projectsRes.results) {
+    const count = await ctx.env.DB.prepare("SELECT COUNT(*) AS c FROM monitors WHERE project_id = ?").bind(p.id).first<{ c: number }>();
+    projects.push(projectOut(p, { monitors_count: Number(count?.c ?? 0) }));
+  }
+
+  const monitorsRes = await ctx.env.DB.prepare(
+    `SELECT m.*, CASE WHEN m.user_id = ? OR p.user_id = ? THEN 'owner' ELSE pm.role END AS access_role
+       FROM monitors m
+       LEFT JOIN projects p ON p.id = m.project_id
+       LEFT JOIN project_members pm ON pm.project_id = m.project_id AND pm.user_id = ?
+      WHERE m.user_id = ? OR p.user_id = ? OR pm.user_id IS NOT NULL
+      ORDER BY m.created_at ASC`,
+  )
+    .bind(user.id, user.id, user.id, user.id, user.id)
+    .all<MonitorRow>();
+  const monitors = monitorsRes.results.map((m) => monitorOut(m));
+
+  const data: Record<string, unknown> = {
+    exported_at: new Date().toISOString(),
+    account: {
+      id: user.id,
+      email: user.email,
+      email_verified: !!user.email_verified_at,
+      email_verified_at: user.email_verified_at ? iso(user.email_verified_at) : null,
+      two_factor_enabled: !!user.totp_enabled_at,
+      has_password: user.password_hash.startsWith("pbkdf2$"),
+      created_at: iso(user.created_at),
+    },
+    oauth_accounts: oauth.results.map((o) => ({ provider: o.provider, email: o.email, created_at: iso(o.created_at) })),
+    projects,
+    monitors,
+  };
+
+  const ids = monitorsRes.results.map((m) => m.id);
+  if (ids.length > 0) {
+    const placeholders = ids.map(() => "?").join(", ");
+    const incidents = await ctx.env.DB.prepare(`SELECT * FROM incidents WHERE monitor_id IN (${placeholders}) ORDER BY started_at DESC LIMIT 1000`)
+      .bind(...ids)
+      .all<any>();
+    data.incidents = incidents.results.map((i: any) => incidentOut(i));
+    const summary = await ctx.env.DB.prepare(
+      `SELECT monitor_id, COUNT(*) AS total, COALESCE(SUM(status),0) AS ok FROM checks WHERE monitor_id IN (${placeholders}) GROUP BY monitor_id`,
+    )
+      .bind(...ids)
+      .all<{ monitor_id: string; total: number; ok: number }>();
+    data.checks_summary = summary.results.map((s) => ({ monitor_id: s.monitor_id, total: Number(s.total), ok: Number(s.ok) }));
+    if (includeChecks) {
+      const checks = await ctx.env.DB.prepare(`SELECT monitor_id, status, response_time_ms, status_code, error, checked_at FROM checks WHERE monitor_id IN (${placeholders}) ORDER BY checked_at DESC LIMIT 5000`)
+        .bind(...ids)
+        .all<any>();
+      data.checks = checks.results.map((c: any) => ({
+        monitor_id: c.monitor_id,
+        status: c.status === 1,
+        response_time_ms: c.response_time_ms,
+        status_code: c.status_code,
+        error: c.error,
+        checked_at: iso(c.checked_at),
+      }));
+    }
+  }
+
+  const windows = await ctx.env.DB.prepare("SELECT project_id, monitor_id, title, description, starts_at, ends_at, created_at FROM maintenance_windows WHERE user_id = ? ORDER BY starts_at DESC")
+    .bind(user.id)
+    .all<any>();
+  data.maintenance_windows = windows.results.map((w: any) => ({
+    project_id: w.project_id,
+    monitor_id: w.monitor_id,
+    title: w.title,
+    description: w.description,
+    starts_at: iso(w.starts_at),
+    ends_at: iso(w.ends_at),
+    created_at: iso(w.created_at),
+  }));
+
+  return json({ lgpd_export: data });
 };
 
 export const usage: Handler = async (ctx) => {

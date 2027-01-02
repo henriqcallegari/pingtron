@@ -925,6 +925,11 @@ strong, b, .stat-value, .kpi .value { font-variant-numeric: tabular-nums; }
 .bulk-bar[hidden] { display: none; }
 .members-block { margin-top: 0.8rem; border-top: 1px solid var(--border); padding-top: 0.7rem; display: flex; flex-direction: column; gap: 0.4rem; }
 .oauth-row { display: flex; flex-direction: column; gap: 0.5rem; }
+.privacy-doc h2 { font-size: 1.05rem; font-weight: 700; color: var(--panel-title); margin-bottom: 0.6rem; }
+.privacy-doc section.card { margin-bottom: 0.9rem; }
+.privacy-doc p { color: var(--text-soft); font-size: 0.92rem; line-height: 1.65; }
+.privacy-doc ul { margin: 0 0 0.7rem 1.2rem; color: var(--text-soft); font-size: 0.92rem; line-height: 1.65; }
+.privacy-doc li { margin: 0.3rem 0; }
 .member-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.82rem; }
 .tile-meta {
   display: flex;

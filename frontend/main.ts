@@ -1,6 +1,6 @@
 import "./style.css";
 import { ensureSession, isLoggedIn, setAccessToken } from "./api";
-import { renderForgotPassword, renderLanding, renderLogin, renderPublicStatus, renderRegister, renderResetPassword, renderVerifyEmail, toast } from "./views-public";
+import { renderForgotPassword, renderLanding, renderLogin, renderPrivacy, renderPublicStatus, renderRegister, renderResetPassword, renderVerifyEmail, renderVerifyEmailChange, toast } from "./views-public";
 import { renderApp } from "./views-app";
 
 const root = document.getElementById("app")!;
@@ -55,6 +55,14 @@ async function route(): Promise<void> {
   }
   if (path === "/verify-email") {
     renderVerifyEmail(root);
+    return;
+  }
+  if (path === "/verify-email-change") {
+    renderVerifyEmailChange(root);
+    return;
+  }
+  if (path === "/privacidade") {
+    renderPrivacy(root);
     return;
   }
   if (path.startsWith("/app")) {
