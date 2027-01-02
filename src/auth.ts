@@ -311,19 +311,35 @@ export async function loadUser(env: Env, userId: string): Promise<UserRow> {
   return user;
 }
 
-// ---------- tiny in-isolate rate limiter for auth endpoints ----------
-const attempts = new Map<string, { windowStart: number; count: number }>();
-
-export function rateLimitAuth(ctx: Ctx): void {
-  const key = `${clientIp(ctx.request)}:${ctx.request.url}`;
+// ---------- persistent (D1) rate limiter for auth endpoints ----------
+// Previous in-isolate Map reset whenever the isolate was recycled, making
+// the limit effectively per-PoP-per-isolate. D1 survives across isolates;
+// rows are pruned hourly by runCleanup. Fail-open on DB errors (locking
+// everyone out on a transient D1 blip would be worse than a missed limit).
+export async function rateLimitAuth(ctx: Ctx): Promise<void> {
   const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || now - entry.windowStart > 60_000) {
-    attempts.set(key, { windowStart: now, count: 1 });
-    return;
+  try {
+    const path = new URL(ctx.request.url).pathname;
+    const key = await sha256Hex(`${clientIp(ctx.request)}:${path}`);
+    const row = await ctx.env.DB.prepare("SELECT count, window_start FROM auth_rate_limits WHERE key = ?")
+      .bind(key)
+      .first<{ count: number; window_start: number }>();
+    if (!row || now - row.window_start > 60_000) {
+      await ctx.env.DB.prepare(
+        `INSERT INTO auth_rate_limits (key, count, window_start) VALUES (?, 1, ?)
+         ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start`,
+      )
+        .bind(key, now)
+        .run();
+      return;
+    }
+    const count = Number(row.count) + 1;
+    await ctx.env.DB.prepare("UPDATE auth_rate_limits SET count = ? WHERE key = ?").bind(count, key).run();
+    if (count > 20) throw new HttpError(429, "Muitas tentativas. Tente novamente em instantes.", "rate_limited");
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    console.error("rate limiter falhou (fail-open)", err);
   }
-  entry.count++;
-  if (entry.count > 20) throw new HttpError(429, "Muitas tentativas. Tente novamente em instantes.", "rate_limited");
 }
 
 export { ACCESS_TTL_SECONDS };

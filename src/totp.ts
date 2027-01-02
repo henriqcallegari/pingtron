@@ -61,16 +61,22 @@ export async function totpAt(secretBase32: string, atMs: number, digits = 6): Pr
   return hotp(base32Decode(secretBase32), Math.floor(atMs / 30_000), digits);
 }
 
-/** Verifies a code with ±1 time-step tolerance (clock skew). */
-export async function verifyTotp(secretBase32: string, code: string, atMs = Date.now()): Promise<boolean> {
+/** Returns the matched counter (±1 tolerance) or null — callers persist it
+ *  to reject replays of the same code within its validity window. */
+export async function matchTotpCounter(secretBase32: string, code: string, atMs = Date.now()): Promise<number | null> {
   const clean = code.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(clean)) return false;
+  if (!/^\d{6}$/.test(clean)) return null;
   const secret = base32Decode(secretBase32);
   const counter = Math.floor(atMs / 30_000);
   for (const delta of [-1, 0, 1]) {
-    if ((await hotp(secret, counter + delta)) === clean) return true;
+    if ((await hotp(secret, counter + delta)) === clean) return counter + delta;
   }
-  return false;
+  return null;
+}
+
+/** Verifies a code with ±1 time-step tolerance (clock skew). */
+export async function verifyTotp(secretBase32: string, code: string, atMs = Date.now()): Promise<boolean> {
+  return (await matchTotpCounter(secretBase32, code, atMs)) !== null;
 }
 
 export function otpauthUri(secretBase32: string, account: string, issuer = "Pingtron"): string {

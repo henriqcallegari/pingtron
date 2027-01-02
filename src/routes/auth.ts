@@ -1,6 +1,6 @@
 import { HttpError, jwtSecret, maxMonitors, type Env } from "../env";
 import { ACCESS_TTL_SECONDS, bumpTokenVersion, consumeEmailVerification, consumePasswordReset, decryptTotpSecret, encryptTotpSecret, generateApiKey, hashPassword, issueEmailVerification, issuePasswordReset, issueRefreshToken, loadUser, needsRehash, rateLimitAuth, readCookie, refreshCookieHeader, revokeAllRefreshTokens, revokeRefreshToken, rotateRefreshToken, sha256Hex, signJwt, verifyJwt, verifyPassword, REFRESH_COOKIE, REFRESH_TTL_MS } from "../auth";
-import { generateBackupCodes, generateTotpSecret, normalizeBackupCode, otpauthUri, verifyTotp } from "../totp";
+import { generateBackupCodes, generateTotpSecret, matchTotpCounter, normalizeBackupCode, otpauthUri } from "../totp";
 import { newId, nowMs } from "../db";
 import { json, obj, optString, reqString, type Ctx, type Handler } from "../http";
 import { sendTransactionalEmail } from "../mail";
@@ -35,7 +35,7 @@ async function issueSession(ctx: Ctx, userId: string, tokenVersion?: number) {
 }
 
 export const register: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const email = reqString(body, "email", 254).toLowerCase();
   const password = reqString(body, "password", 200);
@@ -65,13 +65,16 @@ export const register: Handler = async (ctx) => {
 };
 
 export const login: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const email = reqString(body, "email", 254).toLowerCase();
   const password = reqString(body, "password", 200);
 
   const user = await ctx.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first<any>();
-  const valid = user ? await verifyPassword(password, user.password_hash as string) : false;
+  // Timing equalization: unknown emails still pay a PBKDF2 verification so
+  // response time doesn't reveal whether the account exists.
+  const DUMMY_HASH = "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const valid = user ? await verifyPassword(password, user.password_hash as string) : (await verifyPassword(password, DUMMY_HASH), false);
   if (!user || !valid) throw new HttpError(401, "Credenciais inválidas", "invalid_credentials");
 
   if (ctx.env.REQUIRE_EMAIL_VERIFICATION === "1" && !user.email_verified_at) {
@@ -109,21 +112,33 @@ async function consumeBackupCode(env: Env, userId: string, code: string): Promis
   return true;
 }
 
-async function checkSecondFactor(env: Env, user: any, code: string): Promise<boolean> {
-  if (!user.totp_secret) return false;
+type SecondFactorMatch = { kind: "totp"; counter: number } | { kind: "backup" };
+
+/** Matches a TOTP code (replay-safe: counter must exceed the last consumed
+ *  one) or a single-use backup code. */
+async function matchSecondFactor(env: Env, user: any, code: string): Promise<SecondFactorMatch | null> {
+  if (!user.totp_secret) return null;
   if (/^\d{6}$/.test(code.replace(/\s+/g, ""))) {
+    let counter: number | null;
     try {
-      return await verifyTotp(await decryptTotpSecret(env, user.totp_secret), code);
+      counter = await matchTotpCounter(await decryptTotpSecret(env, user.totp_secret), code);
     } catch {
-      return false;
+      return null;
     }
+    if (counter === null || counter <= Number(user.last_totp_counter ?? -1)) return null;
+    return { kind: "totp", counter };
   }
-  return consumeBackupCode(env, user.id as string, code);
+  return (await consumeBackupCode(env, user.id as string, code)) ? { kind: "backup" } : null;
+}
+
+async function recordTotpCounter(env: Env, userId: string, match: SecondFactorMatch): Promise<void> {
+  if (match.kind !== "totp") return;
+  await env.DB.prepare("UPDATE users SET last_totp_counter = ? WHERE id = ?").bind(match.counter, userId).run();
 }
 
 /** Second step of login for 2FA users: MFA token + TOTP/backup code → session. */
 export const loginTotp: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const mfaToken = reqString(body, "mfa_token", 2000);
   const code = reqString(body, "code", 32);
@@ -135,16 +150,18 @@ export const loginTotp: Handler = async (ctx) => {
   if (Number(payload.tv ?? 0) !== Number(user.token_version ?? 0)) {
     throw new HttpError(401, "Sessão de autenticação expirada. Faça login novamente.", "invalid_token");
   }
-  if (!user.totp_enabled_at || !(await checkSecondFactor(ctx.env, user, code))) {
+  const match = user.totp_enabled_at ? await matchSecondFactor(ctx.env, user, code) : null;
+  if (!match) {
     throw new HttpError(401, "Código inválido", "invalid_totp");
   }
+  await recordTotpCounter(ctx.env, user.id, match);
   const session = await issueSession(ctx, user.id);
   return json({ access_token: session.access, user: { id: user.id, email: user.email, email_verified: !!user.email_verified_at } }, 200, session.headers);
 };
 
 /** Starts 2FA setup: stores a pending (not yet enabled) encrypted secret. */
 export const setupTotp: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const user = await loadUser(ctx.env, ctx.userId!);
   if (user.totp_enabled_at) return json({ enabled: true });
   const secret = generateTotpSecret();
@@ -162,7 +179,7 @@ export const setupTotp: Handler = async (ctx) => {
 
 /** Confirms setup with a live code; only then is 2FA enforced at login. */
 export const enableTotp: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const code = reqString(obj(ctx.body), "code", 32);
   const user = await loadUser(ctx.env, ctx.userId!);
   if (!user.totp_secret) throw new HttpError(400, "Inicie a configuração do 2FA primeiro", "validation");
@@ -172,14 +189,21 @@ export const enableTotp: Handler = async (ctx) => {
   } catch {
     throw new HttpError(500, "Segredo 2FA inválido. Refaça a configuração.", "totp_secret_invalid");
   }
-  if (!(await verifyTotp(secret, code))) throw new HttpError(401, "Código inválido", "invalid_totp");
+  const counter = await matchTotpCounter(secret, code);
+  if (counter === null || counter <= Number(user.last_totp_counter ?? -1)) {
+    throw new HttpError(401, "Código inválido", "invalid_totp");
+  }
+  // Deliberately NOT recording the counter here: replay protection starts
+  // at first login, so the activation code can still be used to log in
+  // within the same 30s window (the enable endpoint is already behind a
+  // full authenticated session).
   await ctx.env.DB.prepare("UPDATE users SET totp_enabled_at = ? WHERE id = ?").bind(nowMs(), user.id).run();
   return json({ ok: true, enabled: true });
 };
 
 /** Disables 2FA (requires current password + a valid code when enabled). */
 export const disableTotp: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const password = reqString(body, "password", 200);
   const user = await loadUser(ctx.env, ctx.userId!);
@@ -188,9 +212,9 @@ export const disableTotp: Handler = async (ctx) => {
   }
   if (user.totp_enabled_at) {
     const code = typeof body.code === "string" ? body.code : "";
-    if (!(await checkSecondFactor(ctx.env, user, code))) throw new HttpError(401, "Código inválido", "invalid_totp");
+    if (!(await matchSecondFactor(ctx.env, user, code))) throw new HttpError(401, "Código inválido", "invalid_totp");
   }
-  await ctx.env.DB.prepare("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL WHERE id = ?").bind(user.id).run();
+  await ctx.env.DB.prepare("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, last_totp_counter = NULL WHERE id = ?").bind(user.id).run();
   await ctx.env.DB.prepare("DELETE FROM totp_backup_codes WHERE user_id = ?").bind(user.id).run();
   return json({ ok: true, enabled: false });
 };
@@ -252,7 +276,7 @@ function assertPassword(password: string): void {
 /** Troca a senha do usuário logado. Exige a senha atual; revoga todas as
  *  sessões (refresh) e a API key — é preciso entrar de novo. */
 export const changePassword: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const current = reqString(body, "current_password", 200);
   const next = reqString(body, "new_password", 200);
@@ -275,7 +299,7 @@ export const changePassword: Handler = async (ctx) => {
  *  Se o usuário existir, gera token (hasheado, 1h, uso único) e tenta enviar
  *  por e-mail; sem binding de e-mail o envio é pulado (log). */
 export const requestPasswordReset: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const emailRaw = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const user = EMAIL_RE.test(emailRaw)
@@ -302,7 +326,7 @@ export const requestPasswordReset: Handler = async (ctx) => {
 
 /** Consome o token e redefine a senha; revoga sessões e a API key. */
 export const resetPassword: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const token = reqString(body, "token", 500);
   const next = reqString(body, "new_password", 200);
@@ -326,7 +350,7 @@ export const resetPassword: Handler = async (ctx) => {
 /** Exclui a conta e tudo que pertence ao usuário (exige a senha atual).
  *  D1 sem garantia de FK cascade: apaga filhos explicitamente antes do user. */
 export const deleteAccount: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const body = obj(ctx.body);
   const password = reqString(body, "password", 200);
   const user = await loadUser(ctx.env, ctx.userId!);
@@ -357,7 +381,7 @@ export const deleteAccount: Handler = async (ctx) => {
 
 /** Confirma o email do cadastro a partir do token enviado por email. */
 export const verifyEmail: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const token = reqString(obj(ctx.body), "token", 500);
   await consumeEmailVerification(ctx.env, token);
   return json({ ok: true, email_verified: true });
@@ -365,7 +389,7 @@ export const verifyEmail: Handler = async (ctx) => {
 
 /** Reenvia o email de confirmação (usuário autenticado). */
 export const resendVerification: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const user = await loadUser(ctx.env, ctx.userId!);
   if (user.email_verified_at) return json({ ok: true, email_verified: true });
   await sendVerificationEmail(ctx, user.id, user.email).catch((err) => console.error("reenvio de confirmação falhou", err));

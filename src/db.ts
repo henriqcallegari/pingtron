@@ -10,6 +10,7 @@ export interface UserRow {
   email_verified_at: number | null;
   totp_secret: string | null;
   totp_enabled_at: number | null;
+  last_totp_counter: number | null;
   created_at: number;
 }
 

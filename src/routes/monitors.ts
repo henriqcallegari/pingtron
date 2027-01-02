@@ -2,7 +2,7 @@ import { HttpError, maxMonitors, type Env } from "../env";
 import { parseHeadersInput } from "../headers";
 import { getOwnedMonitor, getOwnedProject, requireMonitorRole, requireProjectRole, type AccessRole } from "../owned";
 import { incidentOut, iso, monitorOut, newId, nowMs, type CheckRow, type MonitorRow, type MonitorType } from "../db";
-import { runCheck } from "../checks";
+import { isPrivateHost, runCheck } from "../checks";
 import { processResult } from "../cron";
 import { json, obj, optBool, optInt, optString, queryInt, reqString, type Ctx, type Handler } from "../http";
 
@@ -142,12 +142,24 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     throw new HttpError(400, "dns_record_type inválido", "validation");
   }
 
-  const webhook = (key: string, existingVal: string | null) => {
+  const webhook = (key: string, existingVal: string | null, validateUrl = true) => {
     if (!has(key)) return existingVal;
     const v = body[key];
     if (v === null || v === "") return null;
     if (typeof v !== "string") throw new HttpError(400, `Campo '${key}' deve ser texto`, "validation");
-    return v.trim();
+    const url = v.trim();
+    if (validateUrl) {
+      // Webhook URLs are fetched server-side on every alert: same SSRF rules
+      // as monitor targets (public hosts only, http/https).
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("protocol");
+        if (isPrivateHost(parsed.hostname)) throw new Error("private");
+      } catch {
+        throw new HttpError(400, `URL de webhook inválida ou bloqueada por segurança: '${key}'`, "validation");
+      }
+    }
+    return url;
   };
 
   return {
@@ -184,7 +196,7 @@ function parseInput(ctx: Ctx, existing?: MonitorRow): MonitorInput {
     discord_webhook_url: webhook("discord_webhook_url", existing?.discord_webhook_url ?? null),
     telegram_chat_id: webhook("telegram_chat_id", existing?.telegram_chat_id ?? null),
     webhook_url: webhook("webhook_url", existing?.webhook_url ?? null),
-    pagerduty_routing_key: webhook("pagerduty_routing_key", existing?.pagerduty_routing_key ?? null),
+    pagerduty_routing_key: webhook("pagerduty_routing_key", existing?.pagerduty_routing_key ?? null, false),
     webhook_headers_json: parseHeadersField(body.webhook_headers_json, "webhook header"),
   };
 }

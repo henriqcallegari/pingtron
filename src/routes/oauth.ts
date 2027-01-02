@@ -29,7 +29,7 @@ function configuredOr503(ctx: { env: Parameters<typeof oauthConfig>[0] }, provid
 }
 
 export const oauthStart: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const provider = parseProvider(ctx.params.provider!);
   const cfg = configuredOr503(ctx, provider);
   const origin = new URL(ctx.request.url).origin;
@@ -68,7 +68,7 @@ function failRedirect(ctx: { request: Request }, error: string): Response {
 }
 
 export const oauthCallback: Handler = async (ctx) => {
-  rateLimitAuth(ctx);
+  await rateLimitAuth(ctx);
   const provider = parseProvider(ctx.params.provider!);
   const url = new URL(ctx.request.url);
   const code = url.searchParams.get("code") ?? "";

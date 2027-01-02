@@ -17,10 +17,19 @@ const corsHeaders: Record<string, string> = {
   "Access-Control-Max-Age": "86400",
 };
 
+// API responses are never cached and never framed; auth is by Bearer header
+// (not ambient cookies), so CDN/browser caches must not store them.
+export const securityHeaders: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-store",
+};
+
 export function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", ...corsHeaders, ...extraHeaders },
+    headers: { "Content-Type": "application/json", ...corsHeaders, ...securityHeaders, ...extraHeaders },
   });
 }
 
@@ -95,7 +104,7 @@ export function queryInt(url: URL, key: string, fallback: number, min: number, m
 }
 
 export function preflight(request: Request): Response | null {
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...corsHeaders, ...securityHeaders } });
   return null;
 }
 

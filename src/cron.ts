@@ -255,6 +255,11 @@ export async function runCleanup(env: Env): Promise<void> {
     .bind(nowMs(), nowMs() - 7 * 24 * 60 * 60 * 1000)
     .run();
 
+  // Used/expired opaque tokens and stale rate-limit rows (security hygiene).
+  await env.DB.prepare("DELETE FROM password_resets WHERE used_at IS NOT NULL OR expires_at < ?").bind(nowMs()).run();
+  await env.DB.prepare("DELETE FROM email_verifications WHERE expires_at < ?").bind(nowMs()).run();
+  await env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_start < ?").bind(nowMs() - 60 * 60 * 1000).run();
+
   // Segunda-feira: relatório semanal de SLA por email (log-only sem binding).
   if (new Date().getUTCDay() === 1) {
     await sendWeeklyReports(env).catch((err) => console.error("relatório semanal falhou", err));
